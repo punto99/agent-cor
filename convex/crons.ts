@@ -3,18 +3,17 @@ import { internal } from "./_generated/api";
 
 const crons = cronJobs();
 
-// Ejecuta sync inbound completo COR → Convex cada 10 minutos.
-crons.interval(
+// Respaldo diario de los webhooks de COR, a las 23:40 y 23:50 de Ecuador continental (UTC-5).
+crons.daily(
   "scheduled cor inbound sync",
-  { minutes: 10 },
+  { hourUTC: 4, minuteUTC: 40 },
   internal.data.corInboundSync.runScheduledInboundSyncAction,
   {}
 );
 
-// Cada 6 horas desde medianoche de Ecuador continental (UTC-5).
-crons.cron(
+crons.daily(
   "scheduled expired cor inbound sync",
-  "0 5,11,17,23 * * *",
+  { hourUTC: 4, minuteUTC: 50 },
   internal.data.corInboundSync.runScheduledExpiredInboundSyncAction,
   {}
 );
