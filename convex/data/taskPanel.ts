@@ -10,7 +10,7 @@ import type { QueryCtx, MutationCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
 import { insertExclusiveTaskAttachment, hasTaskAccess } from "./tasks";
-import { isTrelloEnabledForCorClientId } from "../lib/trelloPolicy";
+import { resolvePanelTrelloState } from "../lib/trelloPolicy";
 
 export const MAX_PANEL_FILE_SIZE = 20 * 1024 * 1024;
 const MIME_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]);
@@ -109,7 +109,7 @@ export const submit = mutation({
     const mentions = resolveMentions(text, text.includes("{{task-panel-mention:") ? await eligibleMentionUsers(ctx, task) : []);
     const uploads = await Promise.all(args.uploadIds.map(id => ctx.db.get(id)));
     for (const upload of uploads) if (!upload || upload.userId !== userId || upload.taskId !== task._id || upload.state !== "ready" || !upload.fileId || !upload.storageId || upload.entryId) throw new Error("Uno de los archivos no pertenece a esta tarea o ya fue utilizado.");
-    const entryId = await ctx.db.insert("taskPanelEntries", { ...args, text, userId: userId!, createdAt: Date.now(), trelloState: task.trelloCardId || isTrelloEnabledForCorClientId(task.corClientId) ? "waiting" : "not_applicable", corState: "waiting", nextCheckAt: Date.now() });
+    const entryId = await ctx.db.insert("taskPanelEntries", { ...args, text, userId: userId!, createdAt: Date.now(), trelloState: resolvePanelTrelloState(task), corState: "waiting", nextCheckAt: Date.now() });
     const commentFiles: { filename: string; mimeType: string; url: string }[] = [];
     for (const upload of uploads) {
       if (!upload) continue;

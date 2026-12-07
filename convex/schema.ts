@@ -416,6 +416,7 @@ export default defineSchema({
     trelloState: v.string(), corState: v.string(),
     trelloError: v.optional(v.string()), corError: v.optional(v.string()),
     leaseUntil: v.optional(v.number()), nextCheckAt: v.number(),
+    retryCount: v.optional(v.number()),
   }).index("by_user_key", ["userId", "key"])
     .index("by_task", ["taskId"]).index("by_next_check", ["nextCheckAt"]),
 

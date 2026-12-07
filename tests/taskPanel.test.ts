@@ -12,7 +12,7 @@ import * as taskNotifications from "../convex/data/taskCreationNotifications";
 import * as statusNotifications from "../convex/data/taskStatusNotifications";
 import { patchTaskWithStatusNotification, taskStatusEmail } from "../convex/lib/taskStatusNotifications";
 import { applyInboundTaskUpdate } from "../convex/data/corInboundSync";
-import { applySafeInboundCardUpdate, processWebhookEvent } from "../convex/data/trello";
+import { applySafeInboundCardUpdate, markTrelloCardSynced, processWebhookEvent } from "../convex/data/trello";
 import { canReceiveTaskCreation, notifyExternalTaskCreated, taskCreationEmail } from "../convex/lib/taskCreationNotifications";
 import { notifyTaskComment, commentEmail } from "../convex/lib/commentNotifications";
 import { clientConfig } from "../config/tenant.config";
@@ -2008,4 +2008,148 @@ test("status email content escapes titles, client names and unknown status label
   assert.ok(!email.subject.includes("\n"));
   for (const baseUrl of ["javascript:alert(1)", "http://app.example.com", "https://user:pass@app.example.com", "http://localhost.evil.example"]) assert.throws(() => taskStatusEmail({ ...args, baseUrl }));
   assert.match(taskStatusEmail({ ...args, baseUrl: "http://localhost:3000" }).text, /http:\/\/localhost:3000\/workspace\/requests/);
+});
+
+test("internal task without Trello card defers Trello sync, stops polling, and syncs chronologically when published to Trello", async () => {
+  const f = fixture();
+  f.ctx.auth.getUserIdentity = async () => ({ subject: "internal1|session" });
+  f.put("clientUserAssignments", { _id: "internal-access", userId: "internal1", clientId: "client1" });
+  f.put("projects", { _id: "project1", title: "Project 1" });
+  Object.assign(f.rows.get("task1"), {
+    source: "internal",
+    projectId: "project1",
+    corTaskId: "2",
+    corProjectId: 10,
+    corSyncStatus: "synced",
+  });
+  f.upload("u1", { userId: "internal1" });
+  const firstId = await f.call(panel.submit, { taskId: "task1", key: "k1", text: "Primero", uploadIds: ["u1"] });
+  const secondId = await f.call(panel.submit, { taskId: "task1", key: "k2", text: "Segundo", uploadIds: [] });
+  f.rows.get(firstId).createdAt = 2000;
+  f.rows.get(secondId).createdAt = 1000;
+  assert.equal(f.rows.get(firstId).trelloState, "deferred");
+  assert.equal(f.rows.get(secondId).trelloState, "deferred");
+
+  const postedToTrello: string[] = [];
+  const { p, calls } = providers();
+  p.trello.addCommentToCard = async ({ text }: { text: string }) => { postedToTrello.push(text); calls.push("trello-comment"); return { id: `tc-${postedToTrello.length}` }; };
+
+  await sender.syncEntry(f.ctx, firstId, p);
+  await sender.syncEntry(f.ctx, secondId, p);
+  assert.deepEqual(calls, ["cor-file", "cor-comment", "cor-comment"]);
+  for (const id of [firstId, secondId]) {
+    assert.equal(f.rows.get(id).corState, "synced");
+    assert.equal(f.rows.get(id).trelloState, "deferred");
+    assert.equal(f.rows.get(id).nextCheckAt, sender.DONE_AT);
+  }
+
+  f.scheduled.length = 0;
+  await f.call(sender.sweep, {});
+  assert.equal(f.scheduled.length, 0);
+
+  await f.call(markTrelloCardSynced, {
+    taskId: "task1",
+    projectId: "project1",
+    trelloListId: "list1",
+    trelloCardId: "card1",
+    trelloCardUrl: "https://trello.com/c/card1",
+  });
+  const wakeup = f.scheduled.find(args => getFunctionName(args[1]) === "data/taskPanelSync:syncTaskEntries");
+  assert.ok(wakeup);
+  assert.deepEqual(wakeup[2].entryIds, [secondId, firstId]);
+  assert.equal(f.rows.get(firstId).trelloState, "waiting");
+  assert.equal(f.rows.get(secondId).trelloState, "waiting");
+
+  calls.length = 0;
+  await sender.syncEntryList(f.ctx, wakeup[2].entryIds, p);
+  assert.deepEqual(calls, ["trello-comment", "trello-file", "trello-comment"]);
+  assert.deepEqual(postedToTrello.map(text => text.split("\n")[0]), ["Segundo", "Primero"]);
+  for (const id of [firstId, secondId]) {
+    assert.equal(f.rows.get(id).trelloState, "synced");
+    assert.equal(f.rows.get(id).corState, "synced");
+    assert.equal(f.rows.get(id).nextCheckAt, sender.DONE_AT);
+  }
+});
+
+test("legacy stuck waiting entries self-heal to deferred with a single syncContext read and stop sweeping", async () => {
+  const f = fixture();
+  f.put("projects", { _id: "project1", title: "Project 1" });
+  Object.assign(f.rows.get("task1"), {
+    source: "internal",
+    projectId: "project1",
+    corTaskId: "2",
+    corProjectId: 10,
+    corSyncStatus: "synced",
+  });
+  const stuckId = f.put("taskPanelEntries", {
+    _id: "stuck-entry",
+    userId: "user1",
+    taskId: "task1",
+    key: "legacy-stuck",
+    text: "Comentario viejo",
+    uploadIds: [],
+    createdAt: 1000,
+    trelloState: "waiting",
+    corState: "synced",
+    nextCheckAt: 0,
+  });
+
+  let syncContextCalls = 0;
+  const origRunQuery = f.ctx.runQuery;
+  f.ctx.runQuery = async (ref: any, args: any) => {
+    if (getFunctionName(ref) === "data/taskPanel:syncContext") syncContextCalls += 1;
+    return origRunQuery(ref, args);
+  };
+
+  const { p, calls } = providers();
+  await sender.syncEntry(f.ctx, stuckId as any, p);
+  assert.deepEqual(calls, []);
+  assert.equal(syncContextCalls, 1);
+  assert.equal(f.rows.get(stuckId).trelloState, "deferred");
+  assert.equal(f.rows.get(stuckId).nextCheckAt, sender.DONE_AT);
+
+  f.scheduled.length = 0;
+  await f.call(sender.sweep, {});
+  assert.equal(f.scheduled.length, 0);
+
+  // External task with failed Trello card creation also defers instead of looping forever.
+  Object.assign(f.rows.get("task1"), { source: "external", trelloSyncStatus: "error" });
+  Object.assign(f.rows.get(stuckId), { trelloState: "waiting", nextCheckAt: 0 });
+  syncContextCalls = 0;
+  await sender.syncEntry(f.ctx, stuckId as any, p);
+  assert.equal(syncContextCalls, 1);
+  assert.equal(f.rows.get(stuckId).trelloState, "deferred");
+  assert.equal(f.rows.get(stuckId).nextCheckAt, sender.DONE_AT);
+});
+
+test("waiting entries back off exponentially on release and avoid redundant syncContext queries", async () => {
+  const f = fixture();
+  f.rows.get("task1").trelloCardId = "card1";
+  const id = await f.call(panel.submit, { taskId: "task1", key: "backoff", text: "Pendiente COR", uploadIds: [] });
+
+  let syncContextCalls = 0;
+  const origRunQuery = f.ctx.runQuery;
+  f.ctx.runQuery = async (ref: any, args: any) => {
+    if (getFunctionName(ref) === "data/taskPanel:syncContext") syncContextCalls += 1;
+    return origRunQuery(ref, args);
+  };
+
+  const { p } = providers();
+  const delays: number[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    syncContextCalls = 0;
+    const before = Date.now();
+    await sender.syncEntry(f.ctx, id, p);
+    const after = Date.now();
+    const row = f.rows.get(id);
+    assert.equal(row.trelloState, "synced");
+    assert.equal(row.corState, "waiting");
+    assert.equal(row.retryCount, i + 1);
+    const expected = sender.RETRY_DELAYS_MS[Math.min(i, sender.RETRY_DELAYS_MS.length - 1)];
+    assert.ok(row.nextCheckAt >= before + expected && row.nextCheckAt <= after + expected);
+    delays.push(expected);
+    // First run writes Trello (so COR reloads context); later no-op runs read syncContext only once.
+    assert.equal(syncContextCalls, i === 0 ? 2 : 1);
+  }
+  assert.deepEqual(delays, [60_000, 300_000, 900_000, 3_600_000, 3_600_000]);
 });

@@ -1652,6 +1652,47 @@ export const markTrelloCardSynced = internalMutation({
       trelloSyncError: undefined,
       trelloSyncedAt: now,
     });
+
+    const panelEntries = await ctx.db
+      .query("taskPanelEntries")
+      .withIndex("by_task", (q) => q.eq("taskId", args.taskId))
+      .collect();
+    const pendingPanelEntries = panelEntries
+      .filter(
+        (entry) =>
+          entry.trelloState === "deferred" || entry.trelloState === "waiting",
+      )
+      .sort(
+        (a, b) =>
+          a.createdAt - b.createdAt ||
+          a._creationTime - b._creationTime ||
+          a._id.localeCompare(b._id),
+      );
+    if (pendingPanelEntries.length > 0) {
+      for (const entry of pendingPanelEntries) {
+        const patch: {
+          trelloState: string;
+          trelloError: undefined;
+          retryCount: number;
+          nextCheckAt?: number;
+        } = {
+          trelloState: "waiting",
+          trelloError: undefined,
+          retryCount: 0,
+        };
+        if ((entry.leaseUntil ?? 0) <= now) {
+          patch.nextCheckAt = now;
+        }
+        await ctx.db.patch(entry._id, patch);
+      }
+      await ctx.scheduler.runAfter(
+        0,
+        internal.data.taskPanelSync.syncTaskEntries,
+        {
+          entryIds: pendingPanelEntries.map((entry) => entry._id),
+        },
+      );
+    }
   },
 });
 

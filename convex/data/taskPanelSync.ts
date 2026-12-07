@@ -4,13 +4,14 @@ import { internal } from "../_generated/api";
 import { trelloProvider } from "../integrations/trelloProvider";
 import { getProjectManagementProvider } from "../integrations/registry";
 import { formatPanelCommentForCOR } from "../lib/taskPanelComment";
-import { isTrelloEnabledForCorClientId } from "../lib/trelloPolicy";
+import { resolvePanelTrelloState } from "../lib/trelloPolicy";
 import type { ActionCtx } from "../_generated/server";
 import type { ProjectManagementProvider } from "../integrations/types";
 import type { Id } from "../_generated/dataModel";
 
-const DONE_AT = Number.MAX_SAFE_INTEGER;
+export const DONE_AT = Number.MAX_SAFE_INTEGER;
 const LEASE_MS = 10 * 60 * 1000;
+export const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 export const claim = internalMutation({
   args: { entryId: v.id("taskPanelEntries") },
   handler: async (ctx, { entryId }) => {
@@ -20,7 +21,7 @@ export const claim = internalMutation({
     const trelloState = entry.trelloState === "sending" ? "needs_review" : entry.trelloState;
     const corState = entry.corState === "sending" ? "needs_review" : entry.corState;
     if (trelloState !== "waiting" && corState !== "waiting") {
-      await ctx.db.patch(entryId, { trelloState, corState, leaseUntil: undefined, nextCheckAt: DONE_AT });
+      await ctx.db.patch(entryId, { trelloState, corState, leaseUntil: undefined, nextCheckAt: DONE_AT, retryCount: undefined });
       return false;
     }
     await ctx.db.patch(entryId, { trelloState, corState, leaseUntil: Date.now() + LEASE_MS, nextCheckAt: Date.now() + LEASE_MS });
@@ -30,14 +31,24 @@ export const claim = internalMutation({
 export const setDestination = internalMutation({
   args: { entryId: v.id("taskPanelEntries"), destination: v.union(v.literal("trello"), v.literal("cor")), state: v.string(), error: v.optional(v.string()) },
   handler: async (ctx, { entryId, destination, state, error }) => {
-    await ctx.db.patch(entryId, destination === "trello" ? { trelloState: state, trelloError: error } : { corState: state, corError: error });
+    const patch = destination === "trello"
+      ? { trelloState: state, trelloError: error }
+      : { corState: state, corError: error };
+    await ctx.db.patch(entryId, state === "waiting" ? patch : { ...patch, retryCount: 0 });
   },
 });
 export const release = internalMutation({
   args: { entryId: v.id("taskPanelEntries") },
   handler: async (ctx, { entryId }) => {
     const entry = await ctx.db.get(entryId);
-    if (entry) await ctx.db.patch(entryId, { leaseUntil: undefined, nextCheckAt: entry.trelloState === "waiting" || entry.corState === "waiting" ? Date.now() + 60000 : DONE_AT });
+    if (!entry) return;
+    if (entry.trelloState !== "waiting" && entry.corState !== "waiting") {
+      await ctx.db.patch(entryId, { leaseUntil: undefined, nextCheckAt: DONE_AT, retryCount: undefined });
+      return;
+    }
+    const attempt = entry.retryCount ?? 0;
+    const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+    await ctx.db.patch(entryId, { leaseUntil: undefined, nextCheckAt: Date.now() + delay, retryCount: attempt + 1 });
   },
 });
 
@@ -50,15 +61,28 @@ type SyncProviders = {
 export async function syncEntry(ctx: ActionCtx, entryId: Id<"taskPanelEntries">, providers: SyncProviders = { trello: trelloProvider, cor: getProjectManagementProvider }): Promise<void> {
     if (!await ctx.runMutation(internal.data.taskPanelSync.claim, { entryId })) return;
     try {
+      let context = await ctx.runQuery(internal.data.taskPanel.syncContext, { entryId });
+      if (!context) return;
+      let dirty = false;
       for (const destination of ["trello", "cor"] as const) {
-        const context = await ctx.runQuery(internal.data.taskPanel.syncContext, { entryId });
-        if (!context) return;
+        if (dirty && context.entry[destination === "trello" ? "trelloState" : "corState"] === "waiting") {
+          context = await ctx.runQuery(internal.data.taskPanel.syncContext, { entryId });
+          if (!context) return;
+          dirty = false;
+        }
         const { entry, task, attachments, message } = context;
         if (entry[destination === "trello" ? "trelloState" : "corState"] !== "waiting") continue;
-        const setState = (state: string, error?: string) => ctx.runMutation(internal.data.taskPanelSync.setDestination, { entryId, destination, state, error });
+        const setState = async (state: string, error?: string) => {
+          dirty = true;
+          await ctx.runMutation(internal.data.taskPanelSync.setDestination, { entryId, destination, state, error });
+        };
         if (!task || task.convexStatus === "deleted") { await setState("needs_review", "La tarea ya no está disponible."); continue; }
-        if (destination === "trello" && !task.trelloCardId && !isTrelloEnabledForCorClientId(task.corClientId)) { await setState("not_applicable"); continue; }
-        if (destination === "trello" ? !task.trelloCardId : !task.corTaskId) continue;
+        if (destination === "trello" && !task.trelloCardId) {
+          const desired = resolvePanelTrelloState(task);
+          if (desired !== "waiting") await setState(desired);
+          continue;
+        }
+        if (destination === "cor" && !task.corTaskId) continue;
         // Wait for COR publishing to finish; never mutate its status/description/hash.
         if (destination === "cor" && ["syncing", "retrying"].includes(task.corSyncStatus ?? "")) continue;
         let sending = false;
@@ -106,9 +130,18 @@ export async function syncEntry(ctx: ActionCtx, entryId: Id<"taskPanelEntries">,
       await ctx.runMutation(internal.data.taskPanelSync.release, { entryId });
     }
 }
+export async function syncEntryList(ctx: ActionCtx, entryIds: Id<"taskPanelEntries">[], providers: SyncProviders = { trello: trelloProvider, cor: getProjectManagementProvider }): Promise<void> {
+  for (const entryId of entryIds) {
+    await syncEntry(ctx, entryId, providers);
+  }
+}
 export const sync = internalAction({
   args: { entryId: v.id("taskPanelEntries") },
   handler: async (ctx, { entryId }): Promise<void> => syncEntry(ctx, entryId),
+});
+export const syncTaskEntries = internalAction({
+  args: { entryIds: v.array(v.id("taskPanelEntries")) },
+  handler: async (ctx, { entryIds }): Promise<void> => syncEntryList(ctx, entryIds),
 });
 export const sweep = internalMutation({
   args: {},
