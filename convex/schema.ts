@@ -4,15 +4,20 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { analyticsTables } from "./analytics/tables";
 
+import { qaVisualTables } from "./qaVisual/tables";
+
 export default defineSchema({
+  ...qaVisualTables,
   ...authTables,
   ...analyticsTables,
 
   // Niveles de administración. No conceden acceso a clientes, categorías o tareas.
   // Solo se guardan perfiles internos; los externos nunca tienen platformRole.
+  // `delivery` es un rol restringido: solo QA Visual, sobre las campañas de sus clientes
+  // asignados, sin chat de briefs, tareas ni panel de control (convex/lib/workspaceAccess.ts).
   userAccessProfiles: defineTable({
     userId: v.id("users"),
-    platformRole: v.union(v.literal("user"), v.literal("admin"), v.literal("super_admin")),
+    platformRole: v.union(v.literal("user"), v.literal("admin"), v.literal("super_admin"), v.literal("delivery")),
     workRole: v.optional(v.string()),
     updatedAt: v.number(),
     updatedBy: v.id("users"),

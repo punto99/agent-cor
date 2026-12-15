@@ -11,7 +11,7 @@ export const setInternalUserRoles = mutation({
   args: {
     targetUserId: v.id("users"),
     // super_admin can only be set directly in the database.
-    platformRole: v.optional(v.union(v.literal("user"), v.literal("admin"))),
+    platformRole: v.optional(v.union(v.literal("user"), v.literal("admin"), v.literal("delivery"))),
     workRole: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -21,11 +21,13 @@ export const setInternalUserRoles = mutation({
       throw new Error("Un usuario externo nunca puede tener un rol de administración de la plataforma.");
     }
     const current = await ctx.db.query("userAccessProfiles").withIndex("by_user", q => q.eq("userId", args.targetUserId)).unique();
-    if (args.platformRole !== undefined && args.platformRole !== "user" && args.platformRole !== "admin") {
+    if (args.platformRole !== undefined && args.platformRole !== "user" && args.platformRole !== "admin" && args.platformRole !== "delivery") {
       throw new Error("Super admin solo puede asignarse desde la base de datos.");
     }
-    if (current?.platformRole === "super_admin" && args.platformRole !== undefined) {
-      throw new Error("El nivel de un Super admin solo puede modificarse desde la base de datos.");
+    // A super_admin may change its own level (it can only get it back from the database);
+    // nobody can change another super_admin's level from the application.
+    if (current?.platformRole === "super_admin" && args.platformRole !== undefined && actorId !== args.targetUserId) {
+      throw new Error("El nivel de otro Super admin solo puede modificarse desde la base de datos.");
     }
     const values = {
       platformRole: args.platformRole ?? current?.platformRole ?? "user",

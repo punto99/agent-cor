@@ -124,7 +124,7 @@ test("promotions and revocations take effect on the next admin request without c
   assert.deepEqual(f.table("clientUserAssignments"), assignments);
 });
 
-test("super_admin can never be assigned or demoted through the application, including by another super_admin", async () => {
+test("super_admin is never assigned through the application and another super_admin's level cannot be changed", async () => {
   for (const actorRole of ["admin", "super_admin"]) {
     const f = fixture();
     f.rows.get("admin-profile").platformRole = actorRole;
@@ -137,8 +137,26 @@ test("super_admin can never be assigned or demoted through the application, incl
     assert.equal(f.rows.get("super-profile").platformRole, "super_admin");
     assert.equal(f.rows.get("super-profile").workRole, "Cuentas");
     f.as("internal");
-    await assert.rejects(f.call(setInternalUserRoles, { targetUserId: "internal", platformRole: "user" }), /base de datos/);
     assert.equal((await f.call(viewerCanAccessInternalUserAdmin)).canAccess, true);
+    // Nor can a super_admin promote itself again: it can only lose the level.
+    await assert.rejects(f.call(setInternalUserRoles, { targetUserId: "internal", platformRole: "super_admin" }), /base de datos/);
+  }
+});
+
+test("a super_admin can change its own level, which is audited and leaves it without super_admin", async () => {
+  for (const role of ["user", "admin", "delivery"]) {
+    const f = fixture();
+    f.put("userAccessProfiles", { _id: "super-profile", userId: "internal", platformRole: "super_admin" });
+    f.as("internal");
+    await f.call(setInternalUserRoles, { targetUserId: "internal", platformRole: role });
+    assert.equal(f.rows.get("super-profile").platformRole, role);
+    const log = f.table("userRoleAuditLog").at(-1);
+    assert.equal(log.actorId, "internal");
+    assert.equal(JSON.parse(log.before).platformRole, "super_admin");
+    assert.equal(JSON.parse(log.after).platformRole, role);
+    if (role === "admin") continue;
+    // Without admin rights it can no longer change roles (only the database restores it).
+    await assert.rejects(f.call(setInternalUserRoles, { targetUserId: "internal", platformRole: "admin" }), /permisos/);
   }
 });
 
@@ -390,4 +408,23 @@ test("signup initialization never creates a role for a missing user account", as
   const before = structuredClone([...f.rows]);
   await ensureDefaultRoleForNewInternalUser(f.ctx, { userId: "missing" as any, existingUserId: null, providerId: "google" });
   assert.deepEqual([...f.rows], before);
+});
+
+test("external work role only accepts the piece roles and exposes them in the access profile", async () => {
+  const f = fixture();
+  await f.call(setExternalUserRoles, { approvedExternalUserId: "approved", isCoordinator: false, workRole: "pieceApproval" });
+  assert.equal(f.rows.get("approved").workRole, "pieceApproval");
+  f.as("external");
+  const profile = await f.call(viewerAccessProfile);
+  assert.equal(profile.pieceRole, "pieceApproval");
+  f.as(f.adminId);
+  await assert.rejects(
+    f.call(setExternalUserRoles, { approvedExternalUserId: "approved", isCoordinator: false, workRole: "Diseño" }),
+    /Rol externo no válido/,
+  );
+  assert.equal(f.rows.get("approved").workRole, "pieceApproval");
+  await f.call(setExternalUserRoles, { approvedExternalUserId: "approved", isCoordinator: false, workRole: "" });
+  assert.equal(f.rows.get("approved").workRole, undefined);
+  f.as("external");
+  assert.equal((await f.call(viewerAccessProfile)).pieceRole, null);
 });

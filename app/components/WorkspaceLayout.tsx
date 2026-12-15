@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
+import { AgencyMark } from "./AgencyMark";
 import { UserMenu } from "./UserMenu";
 import { SwitchThemeButton } from "./ui/SwitchThemeButton";
 import { Button } from "./ui/Button";
@@ -65,6 +66,12 @@ export function WorkspaceLayout({
 }: WorkspaceLayoutProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const access = useQuery(api.data.userAccess.viewerAccessProfile);
+  // Delivery users and external piece reviewers have no brief chat: the sidebar stays
+  // collapsed, without conversations, the expand button or «Nueva conversación».
+  const chatBlocked = access?.isAuthenticated === true && access.canUseChat === false;
+  // The chat controls appear once the profile confirms access, so they never flash.
+  const chatEnabled = access?.isAuthenticated === true && access.canUseChat === true;
   const deleteThread = useMutation(api.messaging.threads.deleteThread);
   const updateThreadTitle = useMutation(
     api.messaging.threads.updateThreadTitle,
@@ -77,7 +84,7 @@ export function WorkspaceLayout({
   if (sidebar.pathname !== pathname) {
     setSidebar({ pathname, open: sidebarDefaultOpen });
   }
-  const isSidebarOpen = sidebar.open;
+  const isSidebarOpen = sidebar.open && !chatBlocked;
   const toggleSidebar = () => setSidebar({ pathname, open: !isSidebarOpen });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isThreadSearchOpen, setIsThreadSearchOpen] = useState(false);
@@ -163,7 +170,15 @@ export function WorkspaceLayout({
     const mobileViewport = window.matchMedia("(max-width: 767px)");
 
     const keepMobileOnChat = () => {
-      if (mobileViewport.matches && pathname !== "/workspace") {
+      // Without chat access /workspace sends them back here: no redirect loop.
+      if (chatBlocked) return;
+      const mobileAllowed =
+        pathname === "/workspace" ||
+        pathname === "/workspace/requests" ||
+        pathname.startsWith("/workspace/requests/") ||
+        pathname === "/workspace/reviews" ||
+        pathname.startsWith("/workspace/reviews/");
+      if (mobileViewport.matches && !mobileAllowed) {
         router.replace("/workspace");
       }
     };
@@ -172,7 +187,7 @@ export function WorkspaceLayout({
     mobileViewport.addEventListener("change", keepMobileOnChat);
     return () =>
       mobileViewport.removeEventListener("change", keepMobileOnChat);
-  }, [pathname, router]);
+  }, [pathname, router, chatBlocked]);
 
   const handleNewThreadClick = () => {
     onNewThread?.();
@@ -268,17 +283,23 @@ export function WorkspaceLayout({
           <div className={`flex min-w-0 flex-1 justify-center ${isSidebarOpen ? "" : "md:hidden"}`}>
             <BrandLogo />
           </div>
-          <button
-            type="button"
-            aria-label={isSidebarOpen ? "Colapsar menú de conversaciones" : "Expandir menú de conversaciones"}
-            title={isSidebarOpen ? "Colapsar menú de conversaciones" : "Expandir menú de conversaciones"}
-            aria-controls="workspace-conversations"
-            aria-expanded={isSidebarOpen}
-            onClick={toggleSidebar}
-            className="hidden h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex"
-          >
-            {isSidebarOpen ? <PanelLeftClose className="h-5 w-5" /> : <PanelLeftOpen className="h-5 w-5" />}
-          </button>
+          {/* Collapsed (desktop): the agency mark, for every user. */}
+          {!isSidebarOpen && (
+            <AgencyMark className="hidden h-7 w-auto shrink-0 text-foreground md:block" />
+          )}
+          {chatEnabled && isSidebarOpen && (
+            <button
+              type="button"
+              aria-label="Colapsar menú de conversaciones"
+              title="Colapsar menú de conversaciones"
+              aria-controls="workspace-conversations"
+              aria-expanded
+              onClick={toggleSidebar}
+              className="hidden h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex"
+            >
+              <PanelLeftClose className="h-5 w-5" />
+            </button>
+          )}
           <button
             type="button"
             aria-label="Cerrar menú de conversaciones"
@@ -289,8 +310,22 @@ export function WorkspaceLayout({
           </button>
         </div>
 
-        {/* New Chat Button */}
-        <div className="p-3">
+        {/* Expand (collapsed, desktop) and New Chat: only for users with the brief chat. */}
+        {chatEnabled && (
+        <div className={`flex flex-col gap-2 p-3 ${isSidebarOpen ? "" : "md:items-center"}`}>
+          {!isSidebarOpen && (
+            <button
+              type="button"
+              aria-label="Expandir menú de conversaciones"
+              title="Expandir menú de conversaciones"
+              aria-controls="workspace-conversations"
+              aria-expanded={false}
+              onClick={toggleSidebar}
+              className="hidden h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex"
+            >
+              <PanelLeftOpen className="h-5 w-5" />
+            </button>
+          )}
           <Button
             onClick={handleNewThreadClick}
             aria-label="Nueva conversación"
@@ -302,8 +337,10 @@ export function WorkspaceLayout({
             <span className={isSidebarOpen ? "" : "md:hidden"}>Nueva conversación</span>
           </Button>
         </div>
+        )}
 
         {/* Threads List */}
+        {chatEnabled && (
         <div
           id="workspace-conversations"
           ref={threadsContainerRef}
@@ -458,6 +495,7 @@ export function WorkspaceLayout({
             </div>
           </div>
         </div>
+        )}
 
         {/* Sidebar Footer - User controls */}
         <div className={`mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card p-3 ${isSidebarOpen ? "" : "md:flex-col md:px-1 md:py-3"}`}>

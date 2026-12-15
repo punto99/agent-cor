@@ -11,6 +11,8 @@ import {
   UserCog,
   UserPlus,
   Building2,
+  ScanLine,
+  Images,
 } from "lucide-react";
 
 /**
@@ -28,6 +30,10 @@ export function TopNavigation() {
     api.data.externalUserAdmin.viewerCanAccessExternalUserAdmin,
   );
   const isExternalUser = accessProfile?.kind === "external";
+  // External users with pieceReview / pieceApproval also get the "Revisión de piezas" tab.
+  const isPieceReviewer = isExternalUser && Boolean(accessProfile?.pieceRole);
+  // Internal Delivery users lose the brief chat; everyone else (including external piece reviewers) keeps it.
+  const canUseChat = accessProfile?.canUseChat !== false;
 
   const tabs = [
     {
@@ -49,6 +55,12 @@ export function TopNavigation() {
       isActive: pathname.startsWith("/workspace/requests"),
     },
     {
+      label: "Revisión de piezas",
+      href: "/workspace/reviews",
+      icon: Images,
+      isActive: pathname.startsWith("/workspace/reviews"),
+    },
+    {
       label: "Usuarios",
       href: "/workspace/users",
       icon: UserCog,
@@ -66,6 +78,13 @@ export function TopNavigation() {
       icon: Building2,
       isActive: pathname === "/workspace/clients",
     },
+
+    {
+      label: "QA Visual",
+      href: "/workspace/qa-visual",
+      icon: ScanLine,
+      isActive: pathname === "/workspace/qa-visual" || pathname.startsWith("/workspace/qa-visual/"),
+    },
     {
       label: "Analíticas",
       href: "/workspace/analytics",
@@ -73,8 +92,18 @@ export function TopNavigation() {
       isActive: pathname === "/workspace/analytics",
     },
   ].filter((tab) => {
-    if (tab.href === "/workspace/requests") return isExternalUser && accessProfile?.canAccessExternalRequests === true;
+    if (tab.href === "/workspace") return canUseChat;
+    if (tab.href === "/workspace/reviews") return isPieceReviewer;
+    if (tab.href === "/workspace/qa-visual") {
+      return accessProfile?.canAccessQaVisual === true;
+    }
+    if (tab.href === "/workspace/requests")
+      return (
+        isExternalUser && accessProfile?.canAccessExternalRequests === true
+      );
     if (isExternalUser && tab.href === "/workspace/control-panel") return false;
+    if (tab.href === "/workspace/control-panel")
+      return accessProfile?.canAccessControlPanel !== false;
     if (tab.href === "/workspace/analytics") {
       return analyticsAccess?.canAccess === true;
     }
@@ -100,7 +129,7 @@ export function TopNavigation() {
               key={tab.href}
               href={tab.href}
               className={`
-                ${tab.href === "/workspace" || tab.href === "/workspace/requests" ? "flex" : "hidden md:flex"}
+                ${tab.href === "/workspace" || tab.href === "/workspace/requests" || tab.href === "/workspace/reviews" ? "flex" : "hidden md:flex"}
                 relative items-center gap-2 px-4 py-3 text-sm font-medium transition-colors
                 ${
                   tab.isActive

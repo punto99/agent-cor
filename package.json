@@ -11,7 +11,8 @@
     "convex": "convex dev",
     "convex:deploy": "convex deploy",
     "process-pdf": "tsx scripts/process-pdf-multimodal.ts",
-    "process-pdf:test": "MAX_PAGES=5 tsx scripts/process-pdf-multimodal.ts"
+    "process-pdf:test": "MAX_PAGES=5 tsx scripts/process-pdf-multimodal.ts",
+    "test:qa-visual": "node --conditions=import --import tsx --test tests/qaVisual*.test.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^3.0.4",
@@ -36,12 +37,14 @@
     "@visx/scale": "^3.12.0",
     "@visx/shape": "^3.12.0",
     "@visx/tooltip": "^3.12.0",
+    "@xmldom/xmldom": "^0.8.11",
     "ai": "^6.0.13",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "convex": "^1.50.0",
     "convex-helpers": "^0.1.111",
     "dompurify": "^3.4.1",
+    "jszip": "^3.10.1",
     "lucide-react": "^0.564.0",
     "mammoth": "^1.11.0",
     "microsoft-cognitiveservices-speech-sdk": "^1.48.0",
@@ -64,6 +67,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "autoprefixer": "^10.4.23",
+    "convex-test": "^0.0.41",
     "dotenv": "^17.3.1",
     "postcss": "^8.5.6",
     "tsx": "^4.21.0",

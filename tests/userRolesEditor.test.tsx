@@ -26,10 +26,10 @@ test("an explicitly saved user role stays selected instead of the placeholder", 
   assert.doesNotMatch(html, /<option value=""[^>]*selected/);
 });
 
-test("existing super_admin profiles display a read-only level without a selector", () => {
+test("another super_admin's level is a read-only label, not a field or a selector", () => {
   const html = render({ kind: "internal", userId: "super" as any, platformRole: "super_admin" });
-  assert.match(html, /readOnly=""[^>]*value="Super admin"/);
-  assert.doesNotMatch(html, /<select/);
+  assert.match(html, /<span[^>]*>Super admin<\/span>/);
+  assert.doesNotMatch(html, /<select|<input/);
 });
 
 test("external coordinator settings never display administration levels", () => {
@@ -37,5 +37,19 @@ test("external coordinator settings never display administration levels", () => 
   assert.match(html, /Coordinador externo/);
   assert.match(html, /Roles del usuario/);
   assert.match(html, /Guardar roles/);
-  assert.doesNotMatch(html, /Nivel de administración|<select|Rol de trabajo/);
+  assert.doesNotMatch(html, /Nivel de administración|Rol de trabajo/);
+  // The only selector is the piece role; never an administration level or Delivery.
+  assert.match(html, /<option value="pieceReview"/);
+  assert.doesNotMatch(html, /<option value="(user|admin|super_admin|delivery)"/);
+});
+
+test("the internal role selector offers the Delivery role", () => {
+  const html = render({ kind: "internal", userId: "internal" as any });
+  assert.match(html, /<option value="delivery">Delivery<\/option>/);
+});
+
+test("a saved Delivery role stays selected and explains its restriction", () => {
+  const html = render({ kind: "internal", userId: "internal" as any, platformRole: "delivery" });
+  assert.match(html, /<option value="delivery" selected="">Delivery<\/option>/);
+  assert.match(html, /Solo usa QA Visual/);
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useState, useCallback, useEffect, useRef } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, usePaginatedQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { WorkspaceLayout } from "../components/WorkspaceLayout";
@@ -12,6 +12,15 @@ import ChatInterface from "../ChatInterface";
 // import { clientConfig } from "@/config/tenant.config";
 
 export default function WorkspacePage() {
+  const access = useQuery(api.data.userAccess.viewerAccessProfile);
+  const router = useRouter();
+  // Delivery users only work in QA Visual.
+  const delivery = access?.kind === "internal" && access.canUseChat === false;
+  const home = delivery ? "/workspace/qa-visual" : null;
+  useEffect(() => {
+    if (home) router.replace(home);
+  }, [home, router]);
+  if (access === undefined || home) return <LoadingScreen />;
   return <Suspense fallback={<LoadingScreen />}><WorkspaceChat /></Suspense>;
 }
 

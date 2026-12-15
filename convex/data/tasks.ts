@@ -42,6 +42,7 @@ import { formatTrelloCommentForCOR } from "../lib/trelloCommentFormat";
 import { isTrelloEnabledForCorClientId } from "../lib/trelloPolicy";
 import { usesDirectExternalComments } from "../lib/directExternalComments";
 import { isInternalUserActive } from "../lib/internalUserStatus";
+import { isDeliveryUser } from "../lib/workspaceAccess";
 import { createBoardLabelReader } from "../lib/boardLabel";
 import type { ActionCtx, MutationCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -553,7 +554,9 @@ async function getEligibleTaskParticipantUserIds(ctx: any, task: any) {
     if (
       user &&
       !external &&
-      (await isInternalUserActive(ctx, assignment.userId))
+      (await isInternalUserActive(ctx, assignment.userId)) &&
+      // Delivery users are assigned to clients only for QA Visual: never task collaborators.
+      !(await isDeliveryUser(ctx, assignment.userId))
     ) {
       ids.add(assignment.userId);
     }
@@ -3913,6 +3916,7 @@ export const listTasks = query({
     if (!userId) throw new Error("No autenticado");
     if (await isExternalUser(ctx, userId)) return [];
     if (!(await isInternalUserActive(ctx, userId))) return [];
+    if (await isDeliveryUser(ctx, userId)) return [];
 
     const tasksById = new Map<string, any>();
 
@@ -4052,6 +4056,7 @@ export const listMyTasks = query({
 
     if (approvedExternalUser) return [];
     if (!(await isInternalUserActive(ctx, userId))) return [];
+    if (await isDeliveryUser(ctx, userId)) return [];
 
     const userIdStr = String(userId);
     const tasksById = new Map<string, any>();
@@ -4468,6 +4473,8 @@ async function hasFullClientAccess(ctx: any, clientId: any, userId: any) {
 
 export async function hasTaskAccess(ctx: any, task: any, userId: any) {
   if (!(await isInternalUserActive(ctx, userId))) return false;
+  // Delivery keeps its client assignments for QA Visual only: no task access at all.
+  if (await isDeliveryUser(ctx, userId)) return false;
   if (task.clientBrandId) {
     const brand = await ctx.db.get(task.clientBrandId);
     if (!brand?.clientId) return false;

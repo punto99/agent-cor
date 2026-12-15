@@ -4,6 +4,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { createBoardLabelReader } from "../lib/boardLabel";
 import { getAuthorName } from "../lib/authorName";
 import { isInternalUserActive } from "../lib/internalUserStatus";
+import { isDeliveryUser } from "../lib/workspaceAccess";
 
 async function isExternalUser(ctx: any, userId: any) {
   const approvedExternalUser = await ctx.db
@@ -45,6 +46,7 @@ export const listMyClientProjects = query({
     if (!userId) return [];
     if (await isExternalUser(ctx, userId)) return [];
     if (!(await isInternalUserActive(ctx, userId))) return [];
+    if (await isDeliveryUser(ctx, userId)) return [];
 
     const userIdStr = String(userId);
     const assignments = await ctx.db

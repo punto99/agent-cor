@@ -1,12 +1,18 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Button } from "./ui/Button";
+import {
+  EXTERNAL_PIECE_ROLES,
+  EXTERNAL_PIECE_ROLE_LABELS,
+  externalPieceRole,
+} from "@/convex/lib/externalPieceRoles";
 
-type PlatformRole = "user" | "admin" | "super_admin";
+type PlatformRole = "user" | "admin" | "super_admin" | "delivery";
+type AssignableRole = "user" | "admin" | "delivery";
 type InternalProps = {
   kind: "internal";
   userId: Id<"users">;
@@ -16,6 +22,7 @@ type ExternalProps = {
   kind: "external";
   approvedExternalUserId: Id<"approvedExternalUsers">;
   isCoordinator: boolean;
+  workRole?: string;
 };
 
 export function UserRolesEditor(props: InternalProps | ExternalProps) {
@@ -32,6 +39,9 @@ function InternalRoleSelect({
 }: InternalProps) {
   const id = useId();
   const saveRole = useMutation(api.data.internalUserAdmin.setInternalUserRoles);
+  const viewer = useQuery(api.data.userAccess.viewerAccessProfile);
+  // A super_admin can change its own level, never another super_admin's.
+  const isSelf = Boolean(viewer?.isAuthenticated && viewer.userId === userId);
   const [role, setRole] = useState<PlatformRole | "">(initialRole ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +51,16 @@ function InternalRoleSelect({
     setError(null);
   }, [userId, initialRole]);
 
-  const changeRole = async (nextRole: "user" | "admin") => {
+  const changeRole = async (nextRole: AssignableRole) => {
+    if (
+      initialRole === "super_admin" &&
+      !window.confirm(
+        "Vas a dejar de ser Super admin. Volver a serlo solo se puede hacer desde la base de datos. ¿Continuar?",
+      )
+    ) {
+      setRole("super_admin");
+      return;
+    }
     setRole(nextRole);
     setSaving(true);
     setError(null);
@@ -64,14 +83,14 @@ function InternalRoleSelect({
       <label htmlFor={id} className="sr-only">
         Rol del usuario
       </label>
-      {initialRole === "super_admin" ? (
-        <input
+      {initialRole === "super_admin" && !isSelf ? (
+        <span
           id={id}
-          value="Super admin"
-          readOnly
-          title="Este nivel se gestiona únicamente desde la base de datos."
-          className={fieldClassName + " bg-muted"}
-        />
+          title="El nivel de otro Super admin solo se modifica desde la base de datos."
+          className="inline-flex h-[38px] w-36 items-center rounded-md bg-muted px-3 text-sm text-muted-foreground"
+        >
+          Super admin
+        </span>
       ) : (
         <select
           id={id}
@@ -81,16 +100,30 @@ function InternalRoleSelect({
           title="El rol se guarda al seleccionarlo."
           onChange={(event) => {
             const value = event.target.value;
-            if (value === "user" || value === "admin") void changeRole(value);
+            if (value === "user" || value === "admin" || value === "delivery")
+              void changeRole(value);
           }}
           className={fieldClassName}
         >
           <option value="" disabled>
             Seleccionar rol
           </option>
+          {/* Shown only as the current level: super_admin is never assigned from here. */}
+          {initialRole === "super_admin" && (
+            <option value="super_admin" disabled>
+              Super admin
+            </option>
+          )}
           <option value="user">Usuario</option>
           <option value="admin">Admin</option>
+          <option value="delivery">Delivery</option>
         </select>
+      )}
+      {role === "delivery" && (
+        <p className="max-w-64 text-right text-xs text-muted-foreground">
+          Solo usa QA Visual, en las campañas de sus clientes asignados. No
+          ve el chat de briefs ni las tareas.
+        </p>
       )}
       <span role="status" className="sr-only">
         {saving ? "Guardando rol..." : ""}
@@ -110,10 +143,13 @@ function InternalRoleSelect({
 function ExternalCoordinatorEditor({
   approvedExternalUserId,
   isCoordinator: initialCoordinator,
+  workRole: storedWorkRole,
 }: ExternalProps) {
+  const initialPieceRole = externalPieceRole(storedWorkRole) ?? "";
   const id = useId();
   const saveRole = useMutation(api.data.externalUserAdmin.setExternalUserRoles);
   const [isCoordinator, setIsCoordinator] = useState(initialCoordinator);
+  const [pieceRole, setPieceRole] = useState<string>(initialPieceRole);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
     error: boolean;
@@ -122,14 +158,16 @@ function ExternalCoordinatorEditor({
 
   useEffect(() => {
     setIsCoordinator(initialCoordinator);
+    setPieceRole(initialPieceRole);
     setFeedback(null);
-  }, [approvedExternalUserId, initialCoordinator]);
+  }, [approvedExternalUserId, initialCoordinator, initialPieceRole]);
+  const changed = isCoordinator !== initialCoordinator || pieceRole !== initialPieceRole;
 
   const save = async () => {
     setSaving(true);
     setFeedback(null);
     try {
-      await saveRole({ approvedExternalUserId, isCoordinator });
+      await saveRole({ approvedExternalUserId, isCoordinator, workRole: pieceRole });
       setFeedback({ error: false, text: "Roles guardados." });
     } catch (error) {
       setFeedback({
@@ -173,11 +211,42 @@ function ExternalCoordinatorEditor({
             únicamente en las tareas a las que tiene acceso.
           </p>
         </div>
+        <div>
+          <label htmlFor={id + "-piece-role"} className="text-sm font-medium">
+            Acceso a piezas (QA Visual)
+          </label>
+          <select
+            id={id + "-piece-role"}
+            value={pieceRole}
+            disabled={saving}
+            onChange={(event) => setPieceRole(event.target.value)}
+            aria-describedby={id + "-piece-role-help"}
+            className="mt-1 block h-9 w-full max-w-xs rounded-md border border-border bg-background px-2 text-sm"
+          >
+            <option value="">Sin acceso · usa el chat y crea pedidos</option>
+            {EXTERNAL_PIECE_ROLES.map((role) => (
+              <option key={role} value={role}>
+                {EXTERNAL_PIECE_ROLE_LABELS[role]}
+              </option>
+            ))}
+          </select>
+          <p
+            id={id + "-piece-role-help"}
+            className="mt-1 text-xs text-muted-foreground"
+          >
+            {pieceRole
+              ? "Ve todas las campañas enviadas a sus clientes asignados y no ve el chat. " +
+                (pieceRole === "pieceApproval"
+                  ? "Puede comentar y aprobar piezas."
+                  : "Puede comentar y pedir cambios, pero no aprobar.")
+              : "Sigue usando el chat y creando pedidos como hasta ahora."}
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button
             type="button"
             size="sm"
-            disabled={isCoordinator === initialCoordinator || saving}
+            disabled={!changed || saving}
             onClick={save}
           >
             {saving ? "Guardando..." : "Guardar roles"}

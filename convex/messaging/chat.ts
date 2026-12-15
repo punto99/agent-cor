@@ -7,6 +7,7 @@ import { components, internal } from "../_generated/api";
 import { saveMessage, listUIMessages, getFile, syncStreams, vStreamArgs } from "@convex-dev/agent";
 import { paginationOptsValidator } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
+import { canUseTaskWorkspace } from "../lib/workspaceAccess";
 import { assertChatFileSizes, assertChatOriginalCount } from "../../config/chatUploads";
 
 // NOTA: La creación de threads ahora se hace a través de convex/threads.ts
@@ -52,6 +53,10 @@ export const sendMessage = mutation({
     const userId = await getAuthUserId(ctx);
     if (userId === null) {
       throw new Error("Not authenticated");
+    }
+    // Delivery users and external piece reviewers do not use the brief chat.
+    if (!(await canUseTaskWorkspace(ctx, userId))) {
+      throw new Error("Tu usuario no tiene acceso al chat de briefs.");
     }
 
     const chatThread = await ctx.db

@@ -19,6 +19,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { getProjectManagementProvider } from "../integrations/registry";
 import { shouldRetry, getRetryDelay, formatRetryError, isClientError, MAX_RETRY_ATTEMPTS } from "../lib/corRetry";
 import { isInternalUserActive } from "../lib/internalUserStatus";
+import { isDeliveryUser } from "../lib/workspaceAccess";
 import { positiveDeliverables } from "../lib/deliverableAnalytics";
 
 async function isExternalUser(ctx: any, userId: any) {
@@ -29,8 +30,13 @@ async function isExternalUser(ctx: any, userId: any) {
   return Boolean(approvedExternalUser);
 }
 
+/** Active internal user that uses projects and tasks (Delivery only works in QA Visual). */
+async function canWorkOnProjects(ctx: any, userId: any) {
+  return (await isInternalUserActive(ctx, userId)) && !(await isDeliveryUser(ctx, userId));
+}
+
 async function hasFullClientAccess(ctx: any, clientId: any, userId: any) {
-  if (!(await isInternalUserActive(ctx, userId))) return false;
+  if (!(await canWorkOnProjects(ctx, userId))) return false;
   const assignments = await ctx.db
     .query("clientUserAssignments")
     .withIndex("by_client_and_user", (q: any) =>
@@ -42,7 +48,7 @@ async function hasFullClientAccess(ctx: any, clientId: any, userId: any) {
 }
 
 async function hasAnyClientAccess(ctx: any, clientId: any, userId: any) {
-  if (!(await isInternalUserActive(ctx, userId))) return false;
+  if (!(await canWorkOnProjects(ctx, userId))) return false;
   const assignments = await ctx.db
     .query("clientUserAssignments")
     .withIndex("by_client_and_user", (q: any) =>
@@ -54,7 +60,7 @@ async function hasAnyClientAccess(ctx: any, clientId: any, userId: any) {
 }
 
 export async function hasProjectAccess(ctx: any, project: any, userId: any) {
-  if (!(await isInternalUserActive(ctx, userId))) return false;
+  if (!(await canWorkOnProjects(ctx, userId))) return false;
   if (project.clientBrandId) {
     const brand = await ctx.db.get(project.clientBrandId);
     if (!brand?.clientId) return false;
@@ -135,7 +141,7 @@ export const listMyProjects = query({
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("No autenticado");
     if (await isExternalUser(ctx, userId)) return [];
-    if (!(await isInternalUserActive(ctx, userId))) return [];
+    if (!(await canWorkOnProjects(ctx, userId))) return [];
 
     const projectsById = new Map<string, any>();
 

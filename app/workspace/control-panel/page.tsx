@@ -27,6 +27,14 @@ const PANEL_PROJECT_PAGE_SIZE = 10;
 const PANEL_TASK_PAGE_SIZE = 10;
 
 export default function ControlPanelPage() {
+  const access = useQuery(api.data.userAccess.viewerAccessProfile);
+  const router = useRouter();
+  // Delivery users (and external piece reviewers) do not use the control panel.
+  const restricted = access?.kind === "internal" && access.canAccessControlPanel === false;
+  useEffect(() => {
+    if (restricted) router.replace("/workspace/qa-visual");
+  }, [restricted, router]);
+  if (restricted) return <LoadingScreen />;
   return <Suspense fallback={<LoadingScreen />}><ControlPanelContent /></Suspense>;
 }
 
