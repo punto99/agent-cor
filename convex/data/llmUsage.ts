@@ -86,7 +86,7 @@ async function trend(ctx: QueryCtx, period: AnalyticsPeriod, today: string) {
   const { periodType, periodKey } = period;
   let range: SeriesRange;
   if (periodType === "day") {
-    range = { periodType: "day", from: addAnalyticsDays(periodKey, -13), to: addAnalyticsDays(periodKey, 1) };
+    range = { periodType: "day", from: periodKey, to: addAnalyticsDays(periodKey, 1) };
   } else if (periodType === "month") {
     range = { periodType: "day", from: periodKey, to: shiftAnalyticsPeriod(period, 1) };
   } else if (periodType === "year") {

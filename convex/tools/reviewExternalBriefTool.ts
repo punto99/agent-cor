@@ -8,7 +8,7 @@ import { google } from "@ai-sdk/google";
 import { llmUsageAgentNames } from "../llmUsage/labels";
 import { recordLlmUsage } from "../llmUsage/track";
 
-const languageModel = google("gemini-3.7-flash");
+const languageModel = google("gemini-helium");
 
 function getCurrentDateContext(): string {
   const now = new Date();

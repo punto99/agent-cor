@@ -102,8 +102,10 @@ export function CostTrendChart({
         />
 
         {items.map((item) => {
-          const barX = xScale(item.periodKey) ?? 0;
-          const barWidth = xScale.bandwidth();
+          const bandX = xScale(item.periodKey) ?? 0;
+          const bandWidth = xScale.bandwidth();
+          const barWidth = Math.min(bandWidth, 72);
+          const barX = bandX + (bandWidth - barWidth) / 2;
           const totalHeight = item.costUsd > 0 ? Math.max(innerHeight - yScale(item.costUsd), 3) : 0;
           const barTop = innerHeight - totalHeight;
           const showTooltip = () =>

@@ -20,8 +20,8 @@ import {
 import { prepareEvaluatorArgsForGemini } from "./evaluatorFilePreparation";
 import { recordLlmUsage } from "../llmUsage/track";
 
-// Usar modelo flash que es más eficiente en memoria
-const languageModel = google("gemini-3.7-flash");
+// Modelo principal de evaluación (Gemini Helium)
+const languageModel = google("gemini-helium");
 
 // Tool para obtener la información de la task del thread
 const getTaskInfoTool = createTool({

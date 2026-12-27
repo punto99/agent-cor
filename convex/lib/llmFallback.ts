@@ -90,11 +90,11 @@ const googleWithDiagnostics = createGoogleGenerativeAI({
   },
 });
 
-// Modelo principal: Gemini 3.7 Flash
+// Modelo principal: Gemini Helium
 export const geminiConfig: LLMConfig = {
   provider: "gemini",
-  model: googleWithDiagnostics("gemini-3.7-flash"),
-  modelId: "gemini-3.7-flash",
+  model: googleWithDiagnostics("gemini-helium"),
+  modelId: "gemini-helium",
   providerOptions: {
     google: {
       thinkingConfig: {

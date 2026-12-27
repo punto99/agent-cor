@@ -49,6 +49,10 @@ export const llmModelPricing: Record<string, ModelPricing> = {
   "gemini-3.6-flash": { provider: "google", label: "Gemini 3.6 Flash", windows: geminiFlashIntro },
   "gemini-3.7-flash": { provider: "google", label: "Gemini 3.7 Flash", windows: geminiFlashIntro },
   "gemini-3.8-flash": { provider: "google", label: "Gemini 3.8 Flash", windows: geminiFlashIntro },
+  "gemini-helium": {
+    provider: "google", label: "Gemini Helium",
+    windows: [{ from: "2025-01-01", input: 1.5, cachedInput: 0.075, output: 7.5 }],
+  },
   "gpt-5.2": {
     provider: "openai", label: "GPT-5.2",
     windows: [{ from: "2025-01-01", input: 1.75, cachedInput: 0.175, output: 14 }],

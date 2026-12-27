@@ -40,11 +40,9 @@ export function CostTrendPanel({
     ? formatMonthYear(key)
     : longDate.format(new Date(`${key}T00:00:00Z`));
   const title = monthly ? "Gasto mensual" : "Gasto diario";
-  const subtitle = periodType === "day"
-    ? "Últimos 14 días hasta la fecha elegida"
-    : periodType === "all"
-      ? "Desde el primer mes con consumo"
-      : undefined;
+  const subtitle = periodType === "all"
+    ? "Desde el primer mes con consumo"
+    : undefined;
   const {
     tooltipData, tooltipLeft = 0, tooltipTop = 0, tooltipOpen, showTooltip, hideTooltip,
   } = useTooltip<CostTrendPoint>();

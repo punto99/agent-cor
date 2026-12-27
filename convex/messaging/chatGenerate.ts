@@ -349,6 +349,14 @@ async function getChatUserFileMaps(ctx: any, threadId: string): Promise<{
   return { byUrl, bySignature };
 }
 
+function hasPromptMediaParts(messages: any[]): boolean {
+  return messages.some(
+    (message) =>
+      Array.isArray(message?.content) &&
+      message.content.some((part: any) => part?.type === "file" || part?.type === "image"),
+  );
+}
+
 async function prepareArgsForGeminiFiles(
   ctx: any,
   threadId: string,
@@ -357,7 +365,7 @@ async function prepareArgsForGeminiFiles(
   const messages = Array.isArray(preparedArgs?.messages)
     ? preparedArgs.messages
     : [];
-  if (messages.length === 0) return preparedArgs;
+  if (messages.length === 0 || !hasPromptMediaParts(messages)) return preparedArgs;
 
   const fileMaps = await getChatUserFileMaps(ctx, threadId);
   await assertChatModelFileBudget(ctx, messages, fileMaps);
@@ -428,8 +436,9 @@ export const generateResponseAsync = internalAction({
   args: {
     threadId: v.string(),
     promptMessageId: v.string(),
+    hasAudioInput: v.optional(v.boolean()),
   },
-  handler: async (ctx, { threadId, promptMessageId }) => {
+  handler: async (ctx, { threadId, promptMessageId, hasAudioInput: passedHasAudioInput }) => {
     const startTime = Date.now();
     console.log("\n========================================");
     console.log("[GenerateResponse] 🚀 INICIO DE GENERACIÓN");
@@ -448,53 +457,54 @@ export const generateResponseAsync = internalAction({
     const { z } = await import("zod/v3");
 
     // =====================================================
-    // PASO 0: Consultar estado de proveedores (UNA sola vez)
-    // Usa llmConfig table via isProviderEnabled (convex/data/llmConfig.ts)
+    // PASO 0: Consultar estado de proveedores y perfil en paralelo
     // =====================================================
-    let geminiEnabled = await ctx.runQuery(internal.data.llmConfig.isProviderEnabled, { provider: "gemini" });
-    const openaiEnabled = await ctx.runQuery(internal.data.llmConfig.isProviderEnabled, { provider: "openai" });
+    const [initialGeminiEnabled, openaiEnabled, accessProfile] = await Promise.all([
+      ctx.runQuery(internal.data.llmConfig.isProviderEnabled, { provider: "gemini" }),
+      ctx.runQuery(internal.data.llmConfig.isProviderEnabled, { provider: "openai" }),
+      ctx.runQuery(internal.data.userAccess.getAccessProfileByThread, { threadId }),
+    ]);
+    let geminiEnabled = initialGeminiEnabled;
     console.log(`[GenerateResponse] 🔧 Proveedores: Gemini=${geminiEnabled}, OpenAI=${openaiEnabled}`);
 
-    // Detectar si el mensaje actual fue enviado con audio
-    let hasAudioInput = false;
-    try {
-      const messagesResult = await listMessages(ctx, components.agent, {
-        threadId,
-        paginationOpts: { cursor: null, numItems: 50 },
-      });
+    // Detectar si el mensaje actual fue enviado con audio (pasado por sendMessage; fallback para jobs previos)
+    let hasAudioInput = passedHasAudioInput ?? false;
+    if (passedHasAudioInput === undefined) {
+      try {
+        const messagesResult = await listMessages(ctx, components.agent, {
+          threadId,
+          paginationOpts: { cursor: null, numItems: 50 },
+        });
 
-      const promptMessage = messagesResult.page.find((m: any) => {
-        const id = m?._id || m?.id || m?.messageId;
-        return id === promptMessageId;
-      }) as any;
+        const promptMessage = messagesResult.page.find((m: any) => {
+          const id = m?._id || m?.id || m?.messageId;
+          return id === promptMessageId;
+        }) as any;
 
-      const contentParts = Array.isArray(promptMessage?.message?.content)
-        ? promptMessage.message.content
-        : [];
+        const contentParts = Array.isArray(promptMessage?.message?.content)
+          ? promptMessage.message.content
+          : [];
 
-      const hasAudioInContent = contentParts.some((part: any) => {
-        const partType = String(part?.type || "").toLowerCase();
-        const mimeType = String(part?.mimeType || "").toLowerCase();
-        return partType === "file" && mimeType.startsWith("audio/");
-      });
+        const hasAudioInContent = contentParts.some((part: any) => {
+          const partType = String(part?.type || "").toLowerCase();
+          const mimeType = String(part?.mimeType || "").toLowerCase();
+          return partType === "file" && mimeType.startsWith("audio/");
+        });
 
-      hasAudioInput =
-        hasAudioInContent ||
-        Boolean(promptMessage?.hasAudioInput ?? promptMessage?.metadata?.hasAudioInput);
-
-      console.log(`[GenerateResponse] 🎤 Input con audio: ${hasAudioInput}`);
-    } catch (error) {
-      console.warn(
-        `[GenerateResponse] ⚠️ No se pudo determinar si el input tiene audio: ${extractErrorMessage(error)}`
-      );
+        hasAudioInput =
+          hasAudioInContent ||
+          Boolean(promptMessage?.hasAudioInput ?? promptMessage?.metadata?.hasAudioInput);
+      } catch (error) {
+        console.warn(
+          `[GenerateResponse] ⚠️ No se pudo determinar si el input tiene audio: ${extractErrorMessage(error)}`
+        );
+      }
     }
+    console.log(`[GenerateResponse] 🎤 Input con audio: ${hasAudioInput}`);
 
     // =====================================================
     // PASO 1: Determinar agentes habilitados y seleccionar
     // =====================================================
-    const accessProfile = await ctx.runQuery(internal.data.userAccess.getAccessProfileByThread, {
-      threadId,
-    });
     const isExternalUser = accessProfile?.kind === "external";
 
     const enabledSpecialized = {
@@ -604,7 +614,9 @@ export const generateResponseAsync = internalAction({
               { promptMessageId, model: openaiConfig.model },
               { threadId, storageOptions: { saveMessages: "none" } }
             );
-            await assertChatModelFileBudget(ctx, orchArgs.messages ?? [], await getChatUserFileMaps(ctx, threadId));
+            if (hasPromptMediaParts(orchArgs.messages ?? [])) {
+              await assertChatModelFileBudget(ctx, orchArgs.messages ?? [], await getChatUserFileMaps(ctx, threadId));
+            }
             const fallbackResult = await generateObject({
               ...orchArgs,
               schema: intentSchema,
@@ -818,7 +830,9 @@ export const generateResponseAsync = internalAction({
       }, LLM_CALL_TIMEOUT_MS);
 
       try {
-        await assertChatModelFileBudget(ctx, preparedArgs.messages ?? [], await getChatUserFileMaps(ctx, threadId));
+        if (hasPromptMediaParts(preparedArgs.messages ?? [])) {
+          await assertChatModelFileBudget(ctx, preparedArgs.messages ?? [], await getChatUserFileMaps(ctx, threadId));
+        }
         result = await generateText({
           ...preparedArgs,
           model: openaiConfig.model,

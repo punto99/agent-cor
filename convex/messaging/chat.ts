@@ -249,6 +249,7 @@ export const sendMessage = mutation({
     await ctx.scheduler.runAfter(0, internal.messaging.chatGenerate.generateResponseAsync, {
       threadId,
       promptMessageId: messageId,
+      hasAudioInput,
     });
     
     return { messageId };

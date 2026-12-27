@@ -15,7 +15,7 @@ import {
 } from "../tools";
 import { agentConfig, getExternalBriefAgentInstructions } from "../lib/serverConfig";
 
-const languageModel = google("gemini-3.7-flash");
+const languageModel = google("gemini-helium");
 
 export const externalBriefAgent = new Agent(components.agent, {
   name: agentConfig.externalBrief.name,
