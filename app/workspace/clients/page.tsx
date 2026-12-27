@@ -1,18 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import {
-  useAction,
-  useMutation,
-  usePaginatedQuery,
-  useQuery,
-} from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 import { Building2, RefreshCcw, Search } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { LoadingScreen } from "../../components/LoadingScreen";
-import { WorkspaceLayout } from "../../components/WorkspaceLayout";
+import { useWorkspaceTabState } from "../../contexts/WorkspaceContext";
+import { WorkspaceContentLoader } from "../../components/LoadingScreen";
 import { Button } from "../../components/ui/Button";
 import { ExternalBoardConfirmDialog } from "./ExternalBoardConfirmDialog";
 
@@ -27,21 +22,13 @@ export default function ClientsAdminPage() {
     api.data.clientAdmin.getDashboard,
     access?.canAccess ? {} : "skip",
   );
-  const {
-    results: threads,
-    status: threadsStatus,
-    loadMore,
-  } = usePaginatedQuery(
-    api.messaging.threads.getMyThreads,
-    access?.canAccess ? {} : "skip",
-    { initialNumItems: 20 },
-  );
-  const createThread = useMutation(api.messaging.threads.createThread);
   const setExternalBoard = useMutation(
     api.data.clientAdmin.setExternalBoardEnabled,
   );
   const syncClients = useAction(api.data.clientAdminActions.syncClientsFromCOR);
-  const [search, setSearch] = useState("");
+  const [tabState, setTabState] = useWorkspaceTabState("clients");
+  const search = tabState.search;
+  const setSearch = (value: string) => setTabState({ search: value });
   const [savingClientId, setSavingClientId] = useState<Id<"corClients"> | null>(
     null,
   );
@@ -131,30 +118,12 @@ export default function ClientsAdminPage() {
     }
   };
 
-  const handleNewThread = async () => {
-    const threadId = await createThread({
-      title: `Nuevo chat • ${new Date().toLocaleString()}`,
-    });
-    router.push(`/workspace?threadId=${encodeURIComponent(threadId)}`);
-  };
-
-  if (
-    !access?.canAccess ||
-    !dashboard?.canAccess ||
-    threadsStatus === "LoadingFirstPage"
-  )
-    return <LoadingScreen />;
+  if (!access?.canAccess || !dashboard?.canAccess) {
+    return <WorkspaceContentLoader />;
+  }
 
   return (
-    <WorkspaceLayout
-      threads={threads}
-      threadsStatus={threadsStatus}
-      loadMoreThreads={loadMore}
-      onNewThread={handleNewThread}
-      onSelectThread={(threadId) =>
-        router.push(`/workspace?threadId=${encodeURIComponent(threadId)}`)
-      }
-    >
+    <>
       <div className="flex h-full min-h-0 flex-col bg-background">
         <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border bg-card px-6 py-5">
           <div>
@@ -337,6 +306,6 @@ export default function ClientsAdminPage() {
           onConfirm={() => void changeBoard()}
         />
       )}
-    </WorkspaceLayout>
+    </>
   );
 }

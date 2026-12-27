@@ -6,7 +6,18 @@ import {
   backfill, backfillStatus, beginScan, previewLegacyDeliverables, previewPage, previewProjectShares,
   reconcilePage, refreshAttention,
 } from "../convex/analytics/maintenance";
-import { failure, nightly, nightlyBatch, process, processPage, record } from "../convex/analytics/jobs";
+import {
+  claimDrainer,
+  drain as drainJob,
+  failure,
+  finishDrainer,
+  nextPending,
+  nightly,
+  nightlyBatch,
+  process,
+  processPage,
+  record,
+} from "../convex/analytics/jobs";
 import { notifyAnalytics } from "../convex/analytics/notify";
 import { getDashboard, getPeriodDashboard } from "../convex/data/analytics";
 import { attachProjectToExistingCORProject } from "../convex/data/projects";
@@ -121,7 +132,7 @@ function fixture() {
     },
   };
   const functions = { beginScan, reconcilePage, previewPage, previewLegacyDeliverables, previewProjectShares,
-    backfillStatus, refreshAttention, failure, nightlyBatch, process, processPage, record };
+    backfillStatus, refreshAttention, claimDrainer, drain: drainJob, failure, finishDrainer, nextPending, nightlyBatch, process, processPage, record };
   const call = (fn: any, args: any = {}) => fn._handler(ctx, args);
   const callOperational = async (fn: any, args: any) => {
     allowOperationalWrites = true;

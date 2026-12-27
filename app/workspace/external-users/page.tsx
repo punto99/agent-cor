@@ -1,12 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import {
-  useAction,
-  useMutation,
-  usePaginatedQuery,
-  useQuery,
-} from "convex/react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -23,8 +18,8 @@ import {
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { LoadingScreen } from "../../components/LoadingScreen";
-import { WorkspaceLayout } from "../../components/WorkspaceLayout";
+import { useWorkspaceTabState } from "../../contexts/WorkspaceContext";
+import { WorkspaceContentLoader } from "../../components/LoadingScreen";
 import { Button } from "../../components/ui/Button";
 import { UserRolesEditor } from "../../components/UserRolesEditor";
 
@@ -155,16 +150,6 @@ export default function ExternalUsersAdminPage() {
     | Dashboard
     | { canAccess: false }
     | undefined;
-  const {
-    results: threads,
-    status: threadsStatus,
-    loadMore,
-  } = usePaginatedQuery(
-    api.messaging.threads.getMyThreads,
-    {},
-    { initialNumItems: 20 },
-  );
-  const createThread = useMutation(api.messaging.threads.createThread);
   const upsertApprovedExternalUser = useMutation(
     api.data.externalUserAdmin.upsertApprovedExternalUser,
   );
@@ -187,8 +172,24 @@ export default function ExternalUsersAdminPage() {
     api.data.externalUserAdminActions.associateTrelloBoardToBrand,
   );
 
-  const [search, setSearch] = useState("");
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [tabState, setTabState] = useWorkspaceTabState("externalUsers");
+  const { search, selectedUserId, categorySearch, showAssignedOnly } = tabState;
+  const setSearch = useCallback(
+    (value: string) => setTabState({ search: value }),
+    [setTabState],
+  );
+  const setSelectedUserId = useCallback(
+    (value: string | null) => setTabState({ selectedUserId: value }),
+    [setTabState],
+  );
+  const setCategorySearch = useCallback(
+    (value: string) => setTabState({ categorySearch: value }),
+    [setTabState],
+  );
+  const setShowAssignedOnly = useCallback(
+    (value: boolean) => setTabState({ showAssignedOnly: value }),
+    [setTabState],
+  );
   const [newEmail, setNewEmail] = useState("");
   const [newFirstName, setNewFirstName] = useState("");
   const [newLastName, setNewLastName] = useState("");
@@ -197,8 +198,6 @@ export default function ExternalUsersAdminPage() {
   const [newBrandIds, setNewBrandIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [categorySearch, setCategorySearch] = useState("");
-  const [showAssignedOnly, setShowAssignedOnly] = useState(false);
   const [draftFullClientIds, setDraftFullClientIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -269,6 +268,7 @@ export default function ExternalUsersAdminPage() {
   }, [selectedUserId, users, visibleUsers]);
 
   useEffect(() => {
+    if (dashboard === undefined) return;
     if (!selectedUser) {
       setSelectedUserId(null);
       return;
@@ -276,7 +276,7 @@ export default function ExternalUsersAdminPage() {
     if (String(selectedUser._id) !== selectedUserId) {
       setSelectedUserId(String(selectedUser._id));
     }
-  }, [selectedUser, selectedUserId]);
+  }, [dashboard, selectedUser, selectedUserId, setSelectedUserId]);
 
   useEffect(() => {
     setTrelloResult(null);
@@ -368,15 +368,6 @@ export default function ExternalUsersAdminPage() {
     }),
     [users],
   );
-
-  const handleNewThread = async () => {
-    await createThread({
-      title: `Nuevo chat • ${new Date().toLocaleString()}`,
-    });
-    router.push("/workspace");
-  };
-
-  const handleSelectThread = () => router.push("/workspace");
 
   const handleAddExternalUser = async () => {
     const selectedClient = selectedNewClient;
@@ -646,22 +637,14 @@ export default function ExternalUsersAdminPage() {
   if (
     access === undefined ||
     dashboard === undefined ||
-    threadsStatus === "LoadingFirstPage" ||
     !access.canAccess ||
     !canAccess
   ) {
-    return <LoadingScreen />;
+    return <WorkspaceContentLoader />;
   }
 
   return (
-    <WorkspaceLayout
-      threads={threads}
-      threadsStatus={threadsStatus}
-      loadMoreThreads={loadMore}
-      onNewThread={handleNewThread}
-      onSelectThread={handleSelectThread}
-    >
-      <div className="h-full flex flex-col bg-background">
+    <div className="h-full flex flex-col bg-background">
         <div className="border-b border-border bg-card px-6 py-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -1093,7 +1076,6 @@ export default function ExternalUsersAdminPage() {
           />
         )}
       </div>
-    </WorkspaceLayout>
   );
 }
 

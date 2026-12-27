@@ -69,6 +69,25 @@ export function LoadingScreen() {
 }
 
 /**
+ * Loader centrado para el contenido interno de una tab dentro de WorkspaceLayout,
+ * evitando tapar el header, sidebar y navegación superior al cambiar de tab.
+ */
+export function WorkspaceContentLoader({ label }: { label?: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex h-full w-full items-center justify-center bg-background"
+    >
+      <div className="flex flex-col items-center gap-3 text-muted-foreground">
+        <SimpleLoadingSpinner size="lg" />
+        {label ? <p className="text-sm">{label}</p> : null}
+      </div>
+    </div>
+  );
+}
+
+/**
  * Componente de loading simple (sin logo)
  */
 export function SimpleLoadingSpinner({

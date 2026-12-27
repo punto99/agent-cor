@@ -60,11 +60,12 @@ export function InternalUserProfile({
 }
 
 function ReadinessBadge({ user }: { user: InternalUser }) {
+  const isDelivery = user.roleProfile?.platformRole === "delivery";
   if (user.isCompleteForBrief) {
     return (
       <div className="inline-flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
         <CheckCircle2 className="h-4 w-4" />
-        Listo para crear briefs
+        {isDelivery ? "Listo para QA Visual" : "Listo para crear briefs"}
       </div>
     );
   }

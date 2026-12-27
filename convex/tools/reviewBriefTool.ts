@@ -7,6 +7,7 @@ import { createTool } from "@convex-dev/agent";
 import { z } from "zod";
 import { generateText } from "ai";
 import { reviewerAgent } from "../agents/reviewerAgent";
+import { recordLlmUsage } from "../llmUsage/track";
 
 // Tool que el briefAgent usa para validar si la información recolectada es suficiente.
 // Delega la evaluación al reviewerAgent, que tiene instrucciones detalladas
@@ -78,6 +79,13 @@ export const reviewBriefTool = createTool({
       );
       const result = await generateText({
         ...preparedArgs,
+      });
+      await recordLlmUsage(ctx, {
+        model: preparedArgs.model,
+        agentName: reviewerAgent.options.name ?? "Supervisor de Calidad",
+        threadId: ctx.threadId,
+        userId: ctx.userId,
+        result,
       });
       // Guardar resultado en el thread del reviewer
       for (const step of result.steps) {

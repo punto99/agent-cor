@@ -3,6 +3,7 @@ import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { analyticsTables } from "./analytics/tables";
+import { llmUsageTables } from "./llmUsage/tables";
 
 import { qaVisualTables } from "./qaVisual/tables";
 
@@ -10,6 +11,7 @@ export default defineSchema({
   ...qaVisualTables,
   ...authTables,
   ...analyticsTables,
+  ...llmUsageTables,
 
   // Niveles de administración. No conceden acceso a clientes, categorías o tareas.
   // Solo se guardan perfiles internos; los externos nunca tienen platformRole.

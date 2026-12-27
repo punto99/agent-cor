@@ -270,6 +270,7 @@ export const batchInput = internalQuery({
       campaignId: campaign._id,
       folderId: campaign.driveFolderId,
       selection: run.selection,
+      userId: campaign.createdBy,
     };
   },
 });

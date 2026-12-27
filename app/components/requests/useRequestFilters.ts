@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useWorkspaceTabState } from "@/app/contexts/WorkspaceContext";
 import type { ExternalRequest, FilterOption } from "./types";
 
 const brandIdentity = (r: ExternalRequest) => JSON.stringify([r.clientKey, r.brandKey]);
@@ -13,10 +13,10 @@ function options(items: ExternalRequest[], key: (r: ExternalRequest) => string, 
 const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
 
 export function useRequestFilters(requests: ExternalRequest[]) {
-  const [search, setSearch] = useState("");
-  const [client, setClient] = useState("");
-  const [brand, setBrand] = useState("");
-  const [subBrand, setSubBrand] = useState("");
+  const [tabState, setTabState] = useWorkspaceTabState("requests");
+  const { search, client, brand, subBrand } = tabState;
+  const setSearch = (value: string) => setTabState({ search: value });
+  const setSubBrand = (value: string) => setTabState({ subBrand: value });
   const clients = options(requests, (r) => r.clientKey, (r) => r.clientName);
   const selectedClient = clients.some((o) => o.key === client) ? client : "";
   const clientRequests = requests.filter((r) => !selectedClient || r.clientKey === selectedClient);
@@ -32,8 +32,8 @@ export function useRequestFilters(requests: ExternalRequest[]) {
   return {
     filtered, clients, brands, subBrands, search, setSearch,
     client: selectedClient, brand: selectedBrand, subBrand: selectedSubBrand,
-    setClient: (value: string) => { setClient(value); setBrand(""); setSubBrand(""); },
-    setBrand: (value: string) => { setBrand(value); setSubBrand(""); },
+    setClient: (value: string) => setTabState({ client: value, brand: "", subBrand: "" }),
+    setBrand: (value: string) => setTabState({ brand: value, subBrand: "" }),
     setSubBrand,
   };
 }

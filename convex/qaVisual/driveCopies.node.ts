@@ -26,6 +26,7 @@ import {
   type DocumentCoverage,
 } from "./model/copyChunks";
 import { qaCsvFixer } from "./qaModels";
+import type { LlmUsageSink } from "../llmUsage/track";
 
 const extractedBlocksSchema = z.object({
   blocks: z.array(
@@ -104,6 +105,7 @@ const CHUNK_CONCURRENCY = 4;
 const SPLIT_RETRY_MIN_CHARS = 2_600;
 
 async function extractRawBlocksForFragment(args: {
+  onUsage?: LlmUsageSink;
   fileName: string;
   fragmentText: string;
   contextHeader: string;
@@ -122,7 +124,7 @@ async function extractRawBlocksForFragment(args: {
     );
   }
 
-  const { output } = await generateText({
+  const extraction = await generateText({
     model: qaCsvFixer.model,
     output: Output.object({ schema: extractedBlocksSchema }),
     system: EXTRACT_PROMPT,
@@ -130,6 +132,8 @@ async function extractRawBlocksForFragment(args: {
     temperature: 0.1,
     maxOutputTokens: 16_384,
   });
+  await args.onUsage?.(qaCsvFixer.model, extraction);
+  const { output } = extraction;
 
   return output.blocks.filter((b) =>
     b.items.some((it) => it.text.trim().length > 0),
@@ -140,6 +144,7 @@ async function extractChunkWithCoverageGuard(
   fileName: string,
   chunk: CopyDocChunk,
   totalChunks: number,
+  onUsage?: LlmUsageSink,
 ): Promise<{
   rawBlocks: RawExtractedBlock[];
   retried: boolean;
@@ -147,6 +152,7 @@ async function extractChunkWithCoverageGuard(
 }> {
   const chunkLabel = `parte ${chunk.index + 1}/${totalChunks}`;
   const firstBlocks = await extractRawBlocksForFragment({
+    onUsage,
     fileName,
     fragmentText: chunk.text,
     contextHeader: chunk.contextHeader,
@@ -172,6 +178,7 @@ async function extractChunkWithCoverageGuard(
             .filter(Boolean)
             .join(" · ");
           return extractRawBlocksForFragment({
+            onUsage,
             fileName,
             fragmentText: sub.text,
             contextHeader: combinedContext,
@@ -186,6 +193,7 @@ async function extractChunkWithCoverageGuard(
 
   if (retryBlocks.length === 0) {
     retryBlocks = await extractRawBlocksForFragment({
+      onUsage,
       fileName,
       fragmentText: chunk.text,
       contextHeader: chunk.contextHeader,
@@ -217,6 +225,7 @@ async function extractChunkWithCoverageGuard(
  */
 export async function extractCopyBlocksFromDriveDoc(
   file: DriveFile,
+  onUsage?: LlmUsageSink,
 ): Promise<ExtractCopyBlocksResult> {
   const bytes = await downloadDriveFile(file, copyDocLimit);
   const { value: rawText } = await mammoth.extractRawText({ buffer: bytes });
@@ -240,7 +249,7 @@ export async function extractCopyBlocksFromDriveDoc(
     const batch = chunks.slice(i, i + CHUNK_CONCURRENCY);
     const settled = await Promise.all(
       batch.map((chunk) =>
-        extractChunkWithCoverageGuard(file.name, chunk, chunks.length),
+        extractChunkWithCoverageGuard(file.name, chunk, chunks.length, onUsage),
       ),
     );
     for (let j = 0; j < settled.length; j++) {
@@ -349,6 +358,7 @@ export async function analyzePieceCopyWithAi(args: {
     format?: string;
   };
   blockNotes?: string;
+  onUsage?: LlmUsageSink;
 }): Promise<{ summary: string; findings: CopyFinding[] }> {
   const payload = {
     pieza: args.pieceName,
@@ -364,13 +374,15 @@ export async function analyzePieceCopyWithAi(args: {
     })),
   };
 
-  const { output } = await generateText({
+  const analysis = await generateText({
     model: qaCsvFixer.model,
     output: Output.object({ schema: aiCopyQaSchema }),
     system: COPY_QA_PROMPT,
     prompt: JSON.stringify(payload, null, 2),
     temperature: 0.15,
   });
+  await args.onUsage?.(qaCsvFixer.model, analysis);
+  const { output } = analysis;
 
   const findings: CopyFinding[] = output.findings.map((f, idx) => ({
     id: `ai:${f.kind}:${f.itemId ?? "all"}:${idx}`,

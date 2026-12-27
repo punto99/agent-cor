@@ -5,6 +5,8 @@ import { createTool } from "@convex-dev/agent";
 import { z } from "zod";
 import { generateText } from "ai";
 import { google } from "@ai-sdk/google";
+import { llmUsageAgentNames } from "../llmUsage/labels";
+import { recordLlmUsage } from "../llmUsage/track";
 
 const languageModel = google("gemini-3.7-flash");
 
@@ -126,7 +128,7 @@ export const reviewExternalBriefTool = createTool({
       ),
     hasFiles: z.boolean().optional().describe("Si el usuario adjunto archivos"),
   }),
-  handler: async (_ctx, args): Promise<string> => {
+  handler: async (ctx, args): Promise<string> => {
     console.log("[ReviewExternalTool] Validando brief externo...");
 
     const currentDateContext = getCurrentDateContext();
@@ -154,6 +156,13 @@ export const reviewExternalBriefTool = createTool({
         model: languageModel,
         system: externalReviewerSystem,
         prompt: `Evalua el siguiente brief externo y responde en el formato JSON especificado:\n\n${briefSummary}`,
+      });
+      await recordLlmUsage(ctx, {
+        model: languageModel,
+        agentName: llmUsageAgentNames.externalBriefReview,
+        threadId: ctx.threadId,
+        userId: ctx.userId,
+        result,
       });
 
       console.log("[ReviewExternalTool] Evaluacion externa completada");

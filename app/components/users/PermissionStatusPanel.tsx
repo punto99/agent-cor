@@ -3,6 +3,7 @@ import type { InternalUser } from "@/app/lib/internalUsers";
 
 export function PermissionStatusPanel({ user }: { user: InternalUser }) {
   const hasPermissions = user.assignments.length > 0;
+  const isDelivery = user.roleProfile?.platformRole === "delivery";
 
   return (
     <div className="rounded-lg border border-border bg-background p-4">
@@ -15,7 +16,9 @@ export function PermissionStatusPanel({ user }: { user: InternalUser }) {
         <h3 className="text-sm font-semibold text-foreground">Permisos</h3>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        Necesita al menos un cliente o categoría para trabajar con briefs.
+        {isDelivery
+          ? "Necesita al menos un cliente o categoría para trabajar en QA Visual."
+          : "Necesita al menos un cliente o categoría para trabajar con briefs."}
       </p>
 
       <div className="mt-4 grid grid-cols-2 gap-2">

@@ -27,14 +27,11 @@ async function collectActiveTasksByIndex(
   ctx: any,
   buildQuery: (convexStatus: ActiveTaskStatus) => any,
 ) {
-  const tasks = [];
   const activeStatuses: ActiveTaskStatus[] = ["active", undefined];
-
-  for (const convexStatus of activeStatuses) {
-    tasks.push(...(await buildQuery(convexStatus).collect()));
-  }
-
-  return tasks;
+  const pages = await Promise.all(
+    activeStatuses.map((convexStatus) => buildQuery(convexStatus).collect()),
+  );
+  return pages.flat();
 }
 
 export const listMyClientProjects = query({
@@ -70,24 +67,30 @@ export const listMyClientProjects = query({
     }
 
     const clientsById = new Map<string, any>();
-    for (const clientId of authorizedClientIds) {
-      const client = await ctx.db.get(clientId as any);
-      if (client) clientsById.set(clientId, client);
+    const clientDocs = await Promise.all(
+      Array.from(authorizedClientIds).map((clientId) => ctx.db.get(clientId as any)),
+    );
+    for (const client of clientDocs) {
+      if (client) clientsById.set(String(client._id), client);
     }
 
     const brandsById = new Map<string, any>();
-    for (const brandId of brandIds) {
-      const brand = await ctx.db.get(brandId as any);
-      if (brand) brandsById.set(brandId, brand);
+    const [assignedBrandDocs, fullClientBrandLists] = await Promise.all([
+      Promise.all(Array.from(brandIds).map((brandId) => ctx.db.get(brandId as any))),
+      Promise.all(
+        Array.from(fullClientIds).map((clientId) =>
+          ctx.db
+            .query("clientBrands")
+            .withIndex("by_client", (q) => q.eq("clientId", clientId as any))
+            .collect(),
+        ),
+      ),
+    ]);
+    for (const brand of assignedBrandDocs) {
+      if (brand) brandsById.set(String(brand._id), brand);
     }
-
-    for (const clientId of fullClientIds) {
-      const clientBrands = await ctx.db
-        .query("clientBrands")
-        .withIndex("by_client", (q) => q.eq("clientId", clientId as any))
-        .collect();
-      for (const brand of clientBrands)
-        brandsById.set(String(brand._id), brand);
+    for (const clientBrands of fullClientBrandLists) {
+      for (const brand of clientBrands) brandsById.set(String(brand._id), brand);
     }
 
     const tasksById = new Map<string, any>();
@@ -131,6 +134,9 @@ export const listMyClientProjects = query({
     }
 
     for (const brandId of brandIds) {
+      // Skip brand-level queries if the user already has full access to its client.
+      const brand = brandsById.get(brandId);
+      if (brand?.clientId && fullClientIds.has(String(brand.clientId))) continue;
       const ownBrandTasks = await collectActiveTasksByIndex(
         ctx,
         (convexStatus) =>
@@ -299,5 +305,70 @@ export const listMyClientProjects = query({
           projects,
         };
       });
+  },
+});
+
+/**
+ * Lightweight lookup for a single task opened via `?taskId=...` in the Control Panel
+ * so opening a task modal never triggers a second full `listMyClientProjects` scan.
+ */
+export const getMyControlPanelTask = query({
+  args: {
+    taskId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return null;
+    if (await isExternalUser(ctx, userId)) return null;
+    if (!(await isInternalUserActive(ctx, userId))) return null;
+    if (await isDeliveryUser(ctx, userId)) return null;
+
+    const normalizedId = ctx.db.normalizeId("tasks", args.taskId);
+    if (!normalizedId) return null;
+    const task = (await ctx.db.get(normalizedId)) as any;
+    if (!task) return null;
+    if (task.convexStatus !== undefined && task.convexStatus !== "active") return null;
+
+    const userIdStr = String(userId);
+    if (task.source !== "external" && task.createdBy !== userIdStr) return null;
+    if (!task.clientId) return null;
+
+    const assignments = await ctx.db
+      .query("clientUserAssignments")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect();
+    if (assignments.length === 0) return null;
+
+    const clientIdStr = String(task.clientId);
+    const hasFullClient = assignments.some(
+      (a) => !a.brandId && String(a.clientId) === clientIdStr,
+    );
+    if (task.clientBrandId) {
+      const brand = (await ctx.db.get(task.clientBrandId)) as any;
+      if (!brand?.clientId) return null;
+      const hasBrandAccess =
+        assignments.some((a) => a.brandId && String(a.brandId) === String(task.clientBrandId)) ||
+        assignments.some((a) => !a.brandId && String(a.clientId) === String(brand.clientId));
+      if (!hasBrandAccess) return null;
+    } else if (!hasFullClient) {
+      return null;
+    }
+
+    const creatorId = typeof task.createdBy === "string" && task.createdBy
+      ? ctx.db.normalizeId("users", task.createdBy)
+      : null;
+    const creatorUser = creatorId
+      ? ((await ctx.db.get(creatorId)) as Record<string, unknown> | null)
+      : null;
+    const readBoardLabel = createBoardLabelReader(ctx);
+    return {
+      ...task,
+      createdByName: creatorId
+        ? await getAuthorName(ctx, creatorId, formatUserName(creatorUser) || "Usuario")
+        : undefined,
+      createdByEmail:
+        typeof creatorUser?.email === "string" ? creatorUser.email.trim() : undefined,
+      boardLabel: await readBoardLabel(task.subBrandId),
+    };
   },
 });

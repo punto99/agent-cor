@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
+import { useWorkspaceTabState } from "@/app/contexts/WorkspaceContext";
 import type { CampaignCardData } from "@/app/lib/qa-visual/campaign-model";
 import { CampaignCard } from "./CampaignCard";
 import { CampaignForm, type CampaignDraft } from "./CampaignForm";
@@ -19,7 +20,10 @@ import { DraftList } from "./DraftList";
 import "./campaigns.css";
 
 export function CampaignsPage() {
-  const [tab, setTab] = useState<"active" | "archived" | "trashed">("active");
+  const [tabState, setTabState] = useWorkspaceTabState("qaVisual");
+  const tab = tabState.tab;
+  const setTab = (value: "active" | "archived" | "trashed") =>
+    setTabState({ tab: value });
   const {
     results: campaigns,
     status,

@@ -13,11 +13,12 @@ export async function notifyAnalytics(ctx: Notifier, sourceIds: (SourceId | unde
     const ids = sourceIds.filter((id): id is SourceId => id !== undefined);
     if (!ids.length) return;
     const jobIds = await ctx.runMutation(jobs.record, { sourceIds: ids });
-    for (const jobId of jobIds) {
-      try {
-        await ctx.scheduler.runAfter(0, jobs.process, { jobId });
-      } catch (error) {
-        console.error("[analytics] Scheduling failed", jobId, error);
+    if (!jobIds.length) return;
+    try {
+      await ctx.scheduler.runAfter(0, jobs.drain, {});
+    } catch (error) {
+      console.error("[analytics] Scheduling failed", jobIds, error);
+      for (const jobId of jobIds) {
         try {
           await ctx.runMutation(jobs.failure, { jobId, stage: "schedule" });
         } catch (failure) {

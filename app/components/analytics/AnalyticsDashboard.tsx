@@ -1,20 +1,21 @@
 "use client";
 
 import { useEffect } from "react";
-import { useMutation, usePaginatedQuery } from "convex/react";
 import { useRouter } from "next/navigation";
-import { api } from "@/convex/_generated/api";
 import { analyticsPeriod } from "@/convex/analytics/calendar";
-import { LoadingScreen } from "../LoadingScreen";
-import { WorkspaceLayout } from "../WorkspaceLayout";
+import { WorkspaceContentLoader } from "../LoadingScreen";
 import { AnalyticsOverview } from "./AnalyticsOverview";
 import { AnalyticsPeriodPicker } from "./AnalyticsPeriodPicker";
+import { AnalyticsTabs } from "./AnalyticsTabs";
+import { CostOverview } from "./costs/CostOverview";
 import { useAnalyticsDashboard } from "./useAnalyticsDashboard";
 
 export function AnalyticsDashboard() {
   const router = useRouter();
   const {
     analyticsAccess,
+    tab,
+    selectTab,
     analytics,
     displayedPeriodType,
     loadingBackfill,
@@ -24,16 +25,6 @@ export function AnalyticsDashboard() {
     today,
     selectPeriod,
   } = useAnalyticsDashboard();
-  const {
-    results: threads,
-    status: threadsStatus,
-    loadMore,
-  } = usePaginatedQuery(
-    api.messaging.threads.getMyThreads,
-    {},
-    { initialNumItems: 20 },
-  );
-  const createThread = useMutation(api.messaging.threads.createThread);
 
   useEffect(() => {
     if (analyticsAccess && !analyticsAccess.canAccess) {
@@ -41,36 +32,19 @@ export function AnalyticsDashboard() {
     }
   }, [analyticsAccess, router]);
 
-  const handleNewThread = async () => {
-    await createThread({
-      title: `Nuevo chat • ${new Date().toLocaleString()}`,
-    });
-    router.push("/workspace");
-  };
-
-  const handleSelectThread = () => {
-    router.push("/workspace");
-  };
-
+  const costsTab = tab === "gasto";
   if (
     analyticsAccess === undefined ||
-    analytics === undefined ||
-    threadsStatus === "LoadingFirstPage" ||
     !analyticsAccess.canAccess ||
-    !analytics.canAccess
+    (!costsTab && (analytics === undefined || !analytics.canAccess))
   ) {
-    return <LoadingScreen />;
+    return <WorkspaceContentLoader />;
   }
+  // El gasto no depende de la carga inicial de analíticas operativas.
+  const periodLocked = !costsTab && loadingBackfill;
 
   return (
-    <WorkspaceLayout
-      threads={threads}
-      threadsStatus={threadsStatus}
-      loadMoreThreads={loadMore}
-      onNewThread={handleNewThread}
-      onSelectThread={handleSelectThread}
-    >
-      <div className="h-full overflow-y-auto bg-background">
+    <div className="h-full overflow-y-auto bg-background">
         <div className="p-6 space-y-6 max-w-7xl">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0 grow basis-64">
@@ -81,20 +55,23 @@ export function AnalyticsDashboard() {
                 className="mt-1 truncate text-sm text-muted-foreground"
                 role="status"
               >
-                {isUpdatingPeriod
-                  ? "Actualizando periodo…"
-                  : "Vista operativa de proyectos, tasks, COR y evaluaciones."}
+                {costsTab
+                  ? "Gasto estimado en modelos de IA por periodo, modelo, agente y usuario."
+                  : isUpdatingPeriod
+                    ? "Actualizando periodo…"
+                    : "Vista operativa de proyectos, tasks, COR y evaluaciones."}
               </p>
             </div>
             <AnalyticsPeriodPicker
-              period={loadingBackfill ? analyticsPeriod("all", today) : period}
+              period={periodLocked ? analyticsPeriod("all", today) : period}
               anchor={anchor}
               today={today}
-              disabled={loadingBackfill}
+              disabled={periodLocked}
               onSelect={selectPeriod}
             />
           </div>
-          {loadingBackfill && (
+          <AnalyticsTabs tab={tab} onSelect={selectTab} />
+          {periodLocked && (
             <p
               id="analytics-period-status"
               className="text-xs text-muted-foreground"
@@ -104,14 +81,31 @@ export function AnalyticsDashboard() {
             </p>
           )}
 
-          <AnalyticsOverview
-            analytics={analytics}
-            periodType={displayedPeriodType}
-            loadingBackfill={loadingBackfill}
-            onSelectYear={(yearStart) => selectPeriod("year", yearStart)}
-          />
+          {costsTab ? (
+            <div
+              role="tabpanel"
+              id="analytics-panel-gasto"
+              aria-labelledby="analytics-tab-gasto"
+              className="space-y-6"
+            >
+              <CostOverview period={period} today={today} />
+            </div>
+          ) : analytics?.canAccess ? (
+            <div
+              role="tabpanel"
+              id="analytics-panel-operacion"
+              aria-labelledby="analytics-tab-operacion"
+              className="space-y-6"
+            >
+              <AnalyticsOverview
+                analytics={analytics}
+                periodType={displayedPeriodType}
+                loadingBackfill={loadingBackfill}
+                onSelectYear={(yearStart) => selectPeriod("year", yearStart)}
+              />
+            </div>
+          ) : null}
         </div>
       </div>
-    </WorkspaceLayout>
   );
 }

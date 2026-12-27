@@ -554,6 +554,8 @@ export const getWork = internalQuery({
           rules: ruleSet.rules,
           // Instructions of the QA team, frozen when the analysis started.
           instructions: run.instructions,
+          requestedBy: run.requestedBy,
+          attemptIndex: review.attempts.length,
           status: review.status,
           findings: review.findings,
           // A new version is checked against what the client or the team asked to change before.

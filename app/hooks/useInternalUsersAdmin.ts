@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAction, useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 import { api } from "@/convex/_generated/api";
+import { useWorkspaceTabState } from "@/app/contexts/WorkspaceContext";
 import {
   getErrorMessage,
   type InternalClient,
@@ -27,11 +28,20 @@ export function useInternalUsersAdmin() {
   const verifyInCOR = useAction(
     api.data.internalUserAdminActions.verifyInternalUserInCORNow,
   );
-  const [search, setSearch] = useState("");
-  const [userStatus, setUserStatus] = useState<InternalUserStatus>("active");
-  const [selectedUserId, setSelectedUserId] = useState<
-    InternalUser["_id"] | null
-  >(null);
+  const [tabState, setTabState] = useWorkspaceTabState("users");
+  const { search, userStatus, selectedUserId } = tabState;
+  const setSearch = useCallback(
+    (value: string) => setTabState({ search: value }),
+    [setTabState],
+  );
+  const setUserStatus = useCallback(
+    (value: InternalUserStatus) => setTabState({ userStatus: value }),
+    [setTabState],
+  );
+  const setSelectedUserId = useCallback(
+    (value: InternalUser["_id"] | null) => setTabState({ selectedUserId: value }),
+    [setTabState],
+  );
   const [resolvingUserId, setResolvingUserId] = useState<
     InternalUser["_id"] | null
   >(null);
@@ -77,8 +87,9 @@ export function useInternalUsersAdmin() {
     null;
 
   useEffect(() => {
+    if (!dashboard?.canAccess) return;
     setSelectedUserId(selectedUser?._id ?? null);
-  }, [selectedUser?._id]);
+  }, [dashboard?.canAccess, selectedUser?._id, setSelectedUserId]);
 
   const summary = useMemo(
     () => ({

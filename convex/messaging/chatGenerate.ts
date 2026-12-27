@@ -16,6 +16,7 @@ import { getFile, listMessages, saveMessage } from "@convex-dev/agent";
 import { enabledAgents } from "../lib/serverConfig";
 import { ChatUploadLimitError } from "../../config/chatUploads";
 import { assertChatModelFileBudget } from "../lib/chatModelFileBudget";
+import { recordLlmUsage } from "../llmUsage/track";
 import { 
   classifyError, 
   extractErrorMessage,
@@ -545,7 +546,7 @@ export const generateResponseAsync = internalAction({
         if (geminiEnabled) {
           const geminiStart = Date.now();
           try {
-            const { args: orchArgs } = await orchestratorAgent.start(
+            const { args: orchArgs, userId: orchUserId } = await orchestratorAgent.start(
               ctx,
               { promptMessageId, model: geminiConfig.model },
               { threadId, storageOptions: { saveMessages: "none" } }
@@ -562,6 +563,13 @@ export const generateResponseAsync = internalAction({
               maxRetries: 0,
             });
             classificationResult = classification.object as { intent: string };
+            await recordLlmUsage(ctx, {
+              model: geminiConfig.model,
+              agentName: orchestratorAgent.options.name ?? "Orquestador",
+              threadId,
+              userId: orchUserId,
+              result: classification,
+            });
             logLLMAttempt(geminiConfig.provider, geminiConfig.modelId, true, Date.now() - geminiStart);
           } catch (err) {
             if (err instanceof ChatUploadLimitError) throw err;
@@ -591,7 +599,7 @@ export const generateResponseAsync = internalAction({
           const openaiStart = Date.now();
           console.log("[GenerateResponse] 🔄 Intentando clasificación con OpenAI (fallback)...");
           try {
-            const { args: orchArgs } = await orchestratorAgent.start(
+            const { args: orchArgs, userId: orchUserId } = await orchestratorAgent.start(
               ctx,
               { promptMessageId, model: openaiConfig.model },
               { threadId, storageOptions: { saveMessages: "none" } }
@@ -603,6 +611,13 @@ export const generateResponseAsync = internalAction({
               maxRetries: 0,
             });
             classificationResult = fallbackResult.object as { intent: string };
+            await recordLlmUsage(ctx, {
+              model: openaiConfig.model,
+              agentName: orchestratorAgent.options.name ?? "Orquestador",
+              threadId,
+              userId: orchUserId,
+              result: fallbackResult,
+            });
             logLLMAttempt(openaiConfig.provider, openaiConfig.modelId, true, Date.now() - openaiStart);
 
             // Marcar error de Gemini como resuelto con fallback
@@ -696,7 +711,7 @@ export const generateResponseAsync = internalAction({
     const prepareStart = Date.now();
     console.log("[GenerateResponse] 📍 PASO 2: Preparando contexto...");
     
-    const { args: preparedArgs, save } = await selectedAgent.start(
+    const { args: preparedArgs, save, updateModel, getSavedMessages, userId: threadUserId } = await selectedAgent.start(
       ctx,
       { promptMessageId },
       { threadId }
@@ -882,9 +897,23 @@ export const generateResponseAsync = internalAction({
     const saveStart = Date.now();
     console.log("[GenerateResponse] 📍 PASO 4: Guardando resultado...");
     
+    // Guardar en el mensaje el modelo que realmente respondió (el agente asume Gemini).
+    const usedModel = usedProvider === "openai" ? openaiConfig.model : geminiConfig.model;
+    updateModel(usedModel);
     for (const step of result.steps) {
       await save({ step });
     }
+    const savedSourceKeys = getSavedMessages()
+      .filter((message: any) => Boolean(message.usage))
+      .map((message: any) => `agent:${message._id}`);
+    await recordLlmUsage(ctx, {
+      model: usedModel,
+      agentName: selectedAgent.options.name ?? selectedAgentName,
+      threadId,
+      userId: threadUserId,
+      sourceKeys: savedSourceKeys,
+      result,
+    });
     
     const saveTime = Date.now() - saveStart;
     const totalTime = Date.now() - startTime;

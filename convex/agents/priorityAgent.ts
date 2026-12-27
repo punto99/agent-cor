@@ -9,7 +9,8 @@ import { v } from "convex/values";
 import { internalAction } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { z } from "zod";
-import { getPriorityAgentInstructions } from "../lib/serverConfig";
+import { agentConfig, getPriorityAgentInstructions } from "../lib/serverConfig";
+import { recordLlmUsage } from "../llmUsage/track";
 import {
   geminiConfig,
   openaiConfig,
@@ -108,6 +109,11 @@ export const classifyPriorityAction = internalAction({
 
         result = response.object;
         usedProvider = "gemini";
+        await recordLlmUsage(ctx, {
+          model: geminiConfig.model,
+          agentName: agentConfig.priority.name,
+          result: response,
+        });
         logLLMAttempt(geminiConfig.provider, geminiConfig.modelId, true, Date.now() - geminiStart);
       } catch (error) {
         clearTimeout(timer);
@@ -150,6 +156,11 @@ export const classifyPriorityAction = internalAction({
 
         result = response.object;
         usedProvider = "openai";
+        await recordLlmUsage(ctx, {
+          model: openaiConfig.model,
+          agentName: agentConfig.priority.name,
+          result: response,
+        });
         logLLMAttempt(openaiConfig.provider, openaiConfig.modelId, true, Date.now() - openaiStart);
       } catch (error) {
         clearTimeout(oaiTimer);

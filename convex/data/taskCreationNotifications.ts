@@ -5,17 +5,31 @@ import { query, mutation, internalMutation, internalAction } from "../_generated
 import { internal } from "../_generated/api";
 import { canReceiveTaskCreation, taskCreationEmail } from "../lib/taskCreationNotifications";
 
+const MAX_UNREAD_TASK_NOTIFICATIONS = 100;
+
 export const unread = query({
   args: {}, handler: async ctx => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return [];
-    const rows = await ctx.db.query("taskCreationNotifications").withIndex("by_user_read", q => q.eq("userId", userId).eq("read", false)).collect();
+    const rows = await ctx.db
+      .query("taskCreationNotifications")
+      .withIndex("by_user_read", q => q.eq("userId", userId).eq("read", false))
+      .order("desc")
+      .take(MAX_UNREAD_TASK_NOTIFICATIONS);
+    if (rows.length === 0) return [];
+    const authorCache = new Map<string, string>();
     const result = [];
     for (const row of rows) {
       const task = await ctx.db.get(row.taskId);
       if (!task || !(await canReceiveTaskCreation(ctx, userId, task))) continue;
       const creator = task.createdBy ? ctx.db.normalizeId("users", task.createdBy) : null;
-      result.push({ taskId: task._id, title: task.title, author: await getAuthorName(ctx, creator), client: task.corClientName || "", brand: task.subBrandName || "", createdAt: row.createdAt });
+      const authorKey = creator ? String(creator) : "__none__";
+      let author = authorCache.get(authorKey);
+      if (author === undefined) {
+        author = await getAuthorName(ctx, creator);
+        authorCache.set(authorKey, author);
+      }
+      result.push({ taskId: task._id, title: task.title, author, client: task.corClientName || "", brand: task.subBrandName || "", createdAt: row.createdAt });
     }
     return result.sort((a,b) => b.createdAt - a.createdAt);
   },

@@ -1,5 +1,6 @@
 "use node";
 
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { action, internalAction, type ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
@@ -20,6 +21,8 @@ import {
   type CopyItem,
 } from "./model/copies";
 import { linkOrders } from "./model/requirements";
+import { llmUsageAgentNames } from "../llmUsage/labels";
+import { llmUsageSink } from "../llmUsage/track";
 
 const folderUrl = (id: string) =>
   `https://drive.google.com/drive/folders/${id}`;
@@ -208,7 +211,15 @@ async function executeCopiesSync(
           items: b.items,
         }));
       } else {
-        const extracted = await extractCopyBlocksFromDriveDoc(copyDoc);
+        const callerUserId = options.skipAuth ? undefined : ((await getAuthUserId(ctx)) ?? undefined);
+        const usageUserId = callerUserId ?? context.campaign.createdBy;
+        const extracted = await extractCopyBlocksFromDriveDoc(
+          copyDoc,
+          llmUsageSink(ctx, {
+            agentName: llmUsageAgentNames.qaVisualCopies,
+            ...(usageUserId ? { userId: String(usageUserId) } : {}),
+          }),
+        );
         blocks = extracted.blocks;
         extractionIncomplete = extracted.coverage.isIncomplete;
         extractionCoverageRatio = extracted.coverage.ratio;
@@ -569,6 +580,7 @@ export const analyzeCopies = action({
     if (!targets.length) {
       return { analyzed: 0, passed: 0, withIssues: 0 };
     }
+    const callerUserId = (await getAuthUserId(ctx)) ?? undefined;
 
     let passed = 0;
     let withIssues = 0;
@@ -588,6 +600,10 @@ export const analyzeCopies = action({
             rules,
             expected: target.expected,
             blockNotes: target.blockNotes,
+            onUsage: llmUsageSink(ctx, {
+              agentName: llmUsageAgentNames.qaVisualCopies,
+              ...(callerUserId ? { userId: String(callerUserId) } : {}),
+            }),
           });
           const allFindings = [...detFindings, ...aiResult.findings];
           const qaStatus: "passed" | "issues" =

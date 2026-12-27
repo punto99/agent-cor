@@ -18,6 +18,7 @@ import {
   withLLMFallback,
 } from "../lib/llmFallback";
 import { prepareEvaluatorArgsForGemini } from "./evaluatorFilePreparation";
+import { recordLlmUsage } from "../llmUsage/track";
 
 // Usar modelo flash que es más eficiente en memoria
 const languageModel = google("gemini-3.7-flash");
@@ -242,6 +243,8 @@ export const generateEvaluationAsync = internalAction({
         save,
         fail,
         getSavedMessages,
+        updateModel,
+        userId: evaluationUserId,
       } = await evaluatorAgent.start(ctx, { promptMessageId }, { threadId });
       failPendingMessage = fail;
 
@@ -311,9 +314,23 @@ export const generateEvaluationAsync = internalAction({
           { evaluationId, stage: "saving_result" },
         );
       }
+      // Guardar en el mensaje el modelo que realmente respondió (el agente asume Gemini).
+      const usedModel = usedProvider === "openai" ? openaiConfig.model : geminiConfig.model;
+      updateModel(usedModel);
       for (const step of result.steps) {
         await save({ step });
       }
+      const savedSourceKeys = getSavedMessages()
+        .filter((message: any) => Boolean(message.usage))
+        .map((message: any) => `agent:${message._id}`);
+      await recordLlmUsage(ctx, {
+        model: usedModel,
+        agentName: evaluatorAgent.options.name ?? "Evaluador",
+        threadId,
+        userId: evaluationUserId,
+        sourceKeys: savedSourceKeys,
+        result,
+      });
 
       const resultMessage = [...getSavedMessages()]
         .reverse()

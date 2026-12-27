@@ -146,6 +146,11 @@ export const analyticsTables = {
       phase: v.union(sourceTableValidator, v.literal("pending"), v.literal("attention"), v.literal("done")),
       cursor: v.union(v.string(), v.null()),
     }),
+    v.object({
+      key: v.literal("drainer"),
+      running: v.boolean(),
+      leaseUntil: v.number(),
+    }),
     // Accept state documents left by earlier development builds. No worker reads them.
     v.object({
       key: v.literal("sync"),

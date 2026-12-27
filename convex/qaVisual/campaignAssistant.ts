@@ -4,7 +4,10 @@ import {
   listUIMessages,
   saveMessage,
 } from "@convex-dev/agent";
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { generateText } from "ai";
+import { llmUsageAgentNames } from "../llmUsage/labels";
+import { recordLlmUsage } from "../llmUsage/track";
 import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import { action, internalQuery, query, type QueryCtx } from "../_generated/server";
@@ -91,6 +94,7 @@ export const ask = action({
         threadId,
       });
     const identity = await ctx.auth.getUserIdentity();
+    const userId = (await getAuthUserId(ctx)) ?? identity?.subject?.split("|")[0];
     const prompt = question?.trim() || SUMMARY_PROMPT;
     if (prompt.length > 2000) {
       throw new Error(
@@ -136,6 +140,13 @@ export const ask = action({
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(45_000),
         ...(providerOptions ? { providerOptions: providerOptions as never } : {}),
+      });
+      await recordLlmUsage(ctx, {
+        model,
+        agentName: llmUsageAgentNames.qaVisualAssistant,
+        threadId: activeThreadId,
+        userId: userId ? String(userId) : undefined,
+        result,
       });
       return result.text.trim();
     };

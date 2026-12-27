@@ -17,6 +17,8 @@ import { sourceIdValidator } from "./tables";
 const jobs = internal.analytics.jobs;
 const batchSize = 6;
 const dayMs = 86_400_000;
+const drainerLeaseMs = 60_000;
+const maxDrainSteps = 20;
 
 function lastClosedDayBoundary() {
   return Date.parse(analyticsDay(Date.now()) + "T05:00:00Z");
@@ -85,6 +87,7 @@ export const processPage = internalMutation({
         .withIndex("by_projectId", q => q.eq("projectId", projectId))
         .paginate({ cursor: pending.relatedCursor ?? null, numItems: batchSize });
       for (const task of page.page) await scheduleSource(ctx, task._id);
+      if (page.page.length) await scheduleDrainIfIdle(ctx);
       if (!page.isDone) {
         await ctx.db.patch(jobId, { relatedCursor: page.continueCursor });
         return true;
@@ -115,9 +118,106 @@ export const process = internalAction({
   },
 });
 
+export const claimDrainer = internalMutation({
+  args: {},
+  handler: async (ctx): Promise<boolean> => {
+    const now = Date.now();
+    const state = await ctx.db
+      .query("analyticsState")
+      .withIndex("by_key", q => q.eq("key", "drainer"))
+      .unique();
+    if (state?.key === "drainer") {
+      if (state.running && state.leaseUntil > now) return false;
+      await ctx.db.patch(state._id, { running: true, leaseUntil: now + drainerLeaseMs });
+      return true;
+    }
+    await ctx.db.insert("analyticsState", {
+      key: "drainer",
+      running: true,
+      leaseUntil: now + drainerLeaseMs,
+    });
+    return true;
+  },
+});
+
+export const nextPending = internalQuery({
+  args: { skipIds: v.array(v.id("analyticsPending")) },
+  handler: async (ctx, { skipIds }): Promise<Id<"analyticsPending"> | null> => {
+    const skip = new Set(skipIds.map(String));
+    const rows = await ctx.db
+      .query("analyticsPending")
+      .withIndex("by_pending_since")
+      .take(skip.size + 1);
+    const next = rows.find(row => !skip.has(String(row._id)));
+    return next?._id ?? null;
+  },
+});
+
+export const finishDrainer = internalMutation({
+  args: { skipIds: v.array(v.id("analyticsPending")) },
+  handler: async (ctx, { skipIds }): Promise<boolean> => {
+    const state = await ctx.db
+      .query("analyticsState")
+      .withIndex("by_key", q => q.eq("key", "drainer"))
+      .unique();
+    if (state?.key === "drainer") {
+      await ctx.db.patch(state._id, { running: false, leaseUntil: 0 });
+    }
+    const skip = new Set(skipIds.map(String));
+    const rows = await ctx.db
+      .query("analyticsPending")
+      .withIndex("by_pending_since")
+      .take(skip.size + 1);
+    return rows.some(row => !skip.has(String(row._id)));
+  },
+});
+
+/**
+ * Serialized drainer for `analyticsPending`: runs at most one `processPage` mutation at a time
+ * so concurrent updates never collide (OCC) on shared period rollups.
+ */
+export const drain = internalAction({
+  args: {},
+  handler: async (ctx): Promise<void> => {
+    if (!(await ctx.runMutation(jobs.claimDrainer, {}))) return;
+    const failedIds: Id<"analyticsPending">[] = [];
+    try {
+      for (let step = 0; step < maxDrainSteps; step++) {
+        const jobId = await ctx.runQuery(jobs.nextPending, { skipIds: failedIds });
+        if (!jobId) break;
+        try {
+          await ctx.runMutation(jobs.processPage, { jobId });
+        } catch (error) {
+          console.error("[analytics] Processing failed", jobId, error);
+          failedIds.push(jobId);
+          await ctx.runMutation(jobs.failure, { jobId, stage: "process" });
+        }
+      }
+    } finally {
+      const hasMore = await ctx.runMutation(jobs.finishDrainer, { skipIds: failedIds });
+      if (hasMore) {
+        try {
+          await ctx.scheduler.runAfter(0, jobs.drain, {});
+        } catch (error) {
+          console.error("[analytics] Scheduling drain continuation failed", error);
+        }
+      }
+    }
+  },
+});
+
 async function scheduleSource(ctx: MutationCtx, sourceId: SourceId) {
-  const jobId = await getOrCreatePending(ctx, sourceId);
-  await ctx.scheduler.runAfter(0, jobs.process, { jobId });
+  await getOrCreatePending(ctx, sourceId);
+}
+
+async function scheduleDrainIfIdle(ctx: MutationCtx) {
+  const now = Date.now();
+  const state = await ctx.db
+    .query("analyticsState")
+    .withIndex("by_key", q => q.eq("key", "drainer"))
+    .unique();
+  if (state?.key === "drainer" && state.running && state.leaseUntil > now) return;
+  await ctx.scheduler.runAfter(0, jobs.drain, {});
 }
 
 export const allowedHints = internalQuery({
@@ -192,19 +292,25 @@ export const nightlyBatch = internalMutation({
     } else if (phase === "pending") {
       const page = await ctx.db.query("analyticsPending")
         .withIndex("by_pending_since", q => q.lt("pendingSince", target)).paginate(pageOptions);
-      for (const row of page.page) await ctx.scheduler.runAfter(0, jobs.process, { jobId: row._id });
+      if (page.page.length) await scheduleDrainIfIdle(ctx);
       await ctx.db.patch(state._id, page.isDone
         ? { phase: "attention", cursor: null } : { cursor: page.continueCursor });
     } else {
       const page = await ctx.db.query(phase)
         .withIndex("by_updatedAt", q => q.gte("updatedAt", through).lt("updatedAt", target))
         .paginate(pageOptions);
+      let queued = 0;
       for (const row of page.page) {
         await scheduleSource(ctx, row._id);
+        queued++;
         if ("replacedProjectIds" in row) {
-          for (const projectId of row.replacedProjectIds ?? []) await scheduleSource(ctx, projectId);
+          for (const projectId of row.replacedProjectIds ?? []) {
+            await scheduleSource(ctx, projectId);
+            queued++;
+          }
         }
       }
+      if (queued > 0) await scheduleDrainIfIdle(ctx);
       const nextPhase = { tasks: "projects", projects: "taskEvaluations", taskEvaluations: "pending" } as const;
       await ctx.db.patch(state._id, page.isDone
         ? { phase: nextPhase[phase], cursor: null } : { cursor: page.continueCursor });

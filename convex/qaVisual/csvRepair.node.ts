@@ -33,6 +33,7 @@ import {
   type ReviewDeps,
 } from "./model/mappingReview";
 import { qaCsvFixer, qaOpenAI } from "./qaModels";
+import type { LlmUsageSink } from "../llmUsage/track";
 
 /** The prompt is JSON for the model, not a Convex value: here columns may be keys again. */
 const asObject = (values: ColumnValue[] = []) =>
@@ -133,6 +134,8 @@ type Context = {
   overrides: LinkOverride[];
   /** Copies of the CSV and the matrix kept by content; without it, Drive is read. */
   sources?: SourceCache;
+  /** Registers the LLM spend of the review (analytics → Gasto). */
+  onUsage?: LlmUsageSink;
 };
 
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
@@ -291,6 +294,7 @@ export async function reviewMapping(
           system: reviewPrompt,
           prompt,
         });
+        await context.onUsage?.(cfg.model, result);
         output = result.output;
         usedModel = cfg.modelId;
         break;

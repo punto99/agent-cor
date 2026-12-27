@@ -1,10 +1,11 @@
 "use client";
 
 import boardStyles from "../../components/board/BoardLayout.module.css";
-import { Suspense, useMemo, useState, useEffect } from "react";
-import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { Suspense, useCallback, useMemo, useRef, useState, useEffect } from "react";
+import { useMutation, useQuery } from "convex/react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/convex/_generated/api";
+import { useWorkspaceTabState } from "../../contexts/WorkspaceContext";
 import { InternalTasksBoard } from "../../components/control-panel/InternalTasksBoard";
 import { isTaskInCOR } from "../../components/control-panel/internalBoard";
 import { ControlPanelHeader } from "../../components/control-panel/ControlPanelHeader";
@@ -20,8 +21,7 @@ import type {
   FullTask,
 } from "../../components/control-panel/types";
 import { getTaskUpdatedAt } from "../../components/control-panel/utils";
-import { LoadingScreen } from "../../components/LoadingScreen";
-import { WorkspaceLayout } from "../../components/WorkspaceLayout";
+import { WorkspaceContentLoader } from "../../components/LoadingScreen";
 
 const PANEL_PROJECT_PAGE_SIZE = 10;
 const PANEL_TASK_PAGE_SIZE = 10;
@@ -34,8 +34,8 @@ export default function ControlPanelPage() {
   useEffect(() => {
     if (restricted) router.replace("/workspace/qa-visual");
   }, [restricted, router]);
-  if (restricted) return <LoadingScreen />;
-  return <Suspense fallback={<LoadingScreen />}><ControlPanelContent /></Suspense>;
+  if (restricted) return <WorkspaceContentLoader />;
+  return <Suspense fallback={<WorkspaceContentLoader />}><ControlPanelContent /></Suspense>;
 }
 
 function ControlPanelContent() {
@@ -43,22 +43,91 @@ function ControlPanelContent() {
   const pathname = usePathname();
   const taskId = params.get("taskId");
   const router = useRouter();
-  const [statusFilter, setStatusFilter] = useState<string | undefined>(
-    undefined,
+  const [tabState, setTabState] = useWorkspaceTabState("controlPanel");
+  const {
+    statusFilter,
+    clientSearch,
+    selectedClientId,
+    selectedBrandId,
+    viewMode,
+    publicationTab,
+    expandedProjectIds,
+    isUnpublishedSectionOpen,
+    visibleUnpublishedLimit,
+    visiblePublishedProjectLimit,
+  } = tabState;
+
+  const setStatusFilter = useCallback(
+    (value: string | undefined) => setTabState({ statusFilter: value }),
+    [setTabState],
   );
-  const [clientSearch, setClientSearch] = useState("");
-  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
-  const [selectedBrandId, setSelectedBrandId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<ControlPanelView>("board");
-  const [publicationTab, setPublicationTab] =
-    useState<ControlPanelPublicationTab>("all");
-  const linkedTaskClients = useQuery(
-    api.data.controlPanel.listMyClientProjects,
-    taskId ? {} : "skip",
-  ) as ControlPanelClient[] | undefined;
-  // Resolve the URL against all authorized tasks, independently of board filters.
-  const selectedTask = linkedTaskClients?.flatMap(entry => entry.projects)
-    .flatMap(group => group.tasks).find(task => String(task._id) === taskId);
+  const setClientSearch = useCallback(
+    (value: string) => setTabState({ clientSearch: value }),
+    [setTabState],
+  );
+  const setSelectedClientId = useCallback(
+    (value: string | null) =>
+      setTabState((prev) =>
+        prev.selectedClientId === value
+          ? prev
+          : { ...prev, selectedClientId: value, selectedBrandId: null },
+      ),
+    [setTabState],
+  );
+  const setSelectedBrandId = useCallback(
+    (value: string | null) => setTabState({ selectedBrandId: value }),
+    [setTabState],
+  );
+  const setViewMode = useCallback(
+    (value: ControlPanelView) => setTabState({ viewMode: value }),
+    [setTabState],
+  );
+  const setPublicationTab = useCallback(
+    (value: ControlPanelPublicationTab) => setTabState({ publicationTab: value }),
+    [setTabState],
+  );
+  const setExpandedProjectIds = useCallback(
+    (updater: (current: Set<string>) => Set<string>) =>
+      setTabState((prev) => ({
+        ...prev,
+        expandedProjectIds: updater(prev.expandedProjectIds),
+      })),
+    [setTabState],
+  );
+  const setIsUnpublishedSectionOpen = useCallback(
+    (value: boolean | ((current: boolean) => boolean)) =>
+      setTabState((prev) => ({
+        ...prev,
+        isUnpublishedSectionOpen:
+          typeof value === "function"
+            ? value(prev.isUnpublishedSectionOpen)
+            : value,
+      })),
+    [setTabState],
+  );
+  const setVisibleUnpublishedLimit = useCallback(
+    (value: number | ((current: number) => number)) =>
+      setTabState((prev) => ({
+        ...prev,
+        visibleUnpublishedLimit:
+          typeof value === "function"
+            ? value(prev.visibleUnpublishedLimit)
+            : value,
+      })),
+    [setTabState],
+  );
+  const setVisiblePublishedProjectLimit = useCallback(
+    (value: number | ((current: number) => number)) =>
+      setTabState((prev) => ({
+        ...prev,
+        visiblePublishedProjectLimit:
+          typeof value === "function"
+            ? value(prev.visiblePublishedProjectLimit)
+            : value,
+      })),
+    [setTabState],
+  );
+
   const openTask = (task: FullTask) => {
     const next = new URLSearchParams(params.toString());
     next.set("taskId", String(task._id));
@@ -70,15 +139,6 @@ function ControlPanelContent() {
     next.delete("tab");
     router.replace(`${pathname}${next.size ? `?${next}` : ""}`, { scroll: false });
   };
-  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const [isUnpublishedSectionOpen, setIsUnpublishedSectionOpen] =
-    useState(true);
-  const [visibleUnpublishedLimit, setVisibleUnpublishedLimit] =
-    useState(PANEL_TASK_PAGE_SIZE);
-  const [visiblePublishedProjectLimit, setVisiblePublishedProjectLimit] =
-    useState(PANEL_PROJECT_PAGE_SIZE);
   const [toast, setToast] = useState<ControlPanelToastState | null>(null);
 
   useEffect(() => {
@@ -118,20 +178,32 @@ function ControlPanelContent() {
     });
   };
 
-  const {
-    results: threads,
-    status: threadsStatus,
-    loadMore,
-  } = usePaginatedQuery(
-    api.messaging.threads.getMyThreads,
-    {},
-    { initialNumItems: 20 },
-  );
-  const createThread = useMutation(api.messaging.threads.createThread);
-
   const panelClients = useQuery(api.data.controlPanel.listMyClientProjects, {
     status: statusFilter,
   }) as ControlPanelClient[] | undefined;
+
+  const taskFromPanel = useMemo(
+    () =>
+      taskId
+        ? panelClients
+            ?.flatMap((entry) => entry.projects)
+            .flatMap((group) => group.tasks)
+            .find((task) => String(task._id) === taskId)
+        : undefined,
+    [panelClients, taskId],
+  );
+  // Only fetch a single task when the URL points to one filtered out of `panelClients`.
+  const needsFallbackTask = Boolean(
+    taskId && panelClients !== undefined && !taskFromPanel,
+  );
+  const fallbackTask = useQuery(
+    api.data.controlPanel.getMyControlPanelTask,
+    needsFallbackTask && taskId ? { taskId } : "skip",
+  ) as FullTask | null | undefined;
+  const selectedTask = taskFromPanel ?? fallbackTask ?? undefined;
+  const isLoadingSelectedTask =
+    panelClients === undefined ||
+    (needsFallbackTask && fallbackTask === undefined);
 
   const visibleClients = useMemo(() => {
     if (!panelClients) return [];
@@ -226,12 +298,25 @@ function ControlPanelContent() {
     publicationTab !== "unpublished" && publishedProjectGroups.length > 0;
   const hasVisibleTasksForTab = showUnpublishedSection || showPublishedSection;
 
+  const didMountFiltersRef = useRef(false);
   useEffect(() => {
+    if (!didMountFiltersRef.current) {
+      didMountFiltersRef.current = true;
+      return;
+    }
     setVisibleUnpublishedLimit(PANEL_TASK_PAGE_SIZE);
     setVisiblePublishedProjectLimit(PANEL_PROJECT_PAGE_SIZE);
-  }, [selectedClientId, selectedBrandId, statusFilter, publicationTab]);
+  }, [
+    selectedClientId,
+    selectedBrandId,
+    statusFilter,
+    publicationTab,
+    setVisibleUnpublishedLimit,
+    setVisiblePublishedProjectLimit,
+  ]);
 
   useEffect(() => {
+    if (panelClients === undefined) return;
     setExpandedProjectIds((current) => {
       const next = new Set<string>();
       for (const { project } of publishedProjectGroups) {
@@ -242,10 +327,11 @@ function ControlPanelContent() {
       }
       return next;
     });
-  }, [publishedProjectGroups]);
+  }, [panelClients, publishedProjectGroups, setExpandedProjectIds]);
 
   useEffect(() => {
-    if (!panelClients || panelClients.length === 0) {
+    if (panelClients === undefined) return;
+    if (panelClients.length === 0) {
       setSelectedClientId(null);
       return;
     }
@@ -254,11 +340,7 @@ function ControlPanelContent() {
       (entry) => String(entry.client._id) === selectedClientId,
     );
     if (!hasSelected) setSelectedClientId(String(panelClients[0].client._id));
-  }, [panelClients, selectedClientId]);
-
-  useEffect(() => {
-    setSelectedBrandId(null);
-  }, [selectedClientId]);
+  }, [panelClients, selectedClientId, setSelectedClientId]);
 
   useEffect(() => {
     if (!selectedClient || !selectedBrandId) return;
@@ -266,18 +348,7 @@ function ControlPanelContent() {
       (brand) => String(brand._id) === selectedBrandId,
     );
     if (!brandStillVisible) setSelectedBrandId(null);
-  }, [selectedClient, selectedBrandId]);
-
-  const handleNewThread = async () => {
-    await createThread({
-      title: `Nuevo chat • ${new Date().toLocaleString()}`,
-    });
-    window.location.href = "/workspace";
-  };
-
-  const handleSelectThread = (_threadId: string) => {
-    window.location.href = "/workspace";
-  };
+  }, [selectedClient, selectedBrandId, setSelectedBrandId]);
 
   const handleViewModeChange = async (nextViewMode: ControlPanelView) => {
     if (nextViewMode === viewMode) return;
@@ -301,22 +372,16 @@ function ControlPanelContent() {
     });
   };
 
-  if (threadsStatus === "LoadingFirstPage" || accessProfile === undefined) {
-    return <LoadingScreen />;
+  if (accessProfile === undefined) {
+    return <WorkspaceContentLoader />;
   }
 
   if (accessProfile.kind === "external") {
-    return <LoadingScreen />;
+    return <WorkspaceContentLoader />;
   }
 
   return (
-    <WorkspaceLayout
-      threads={threads}
-      threadsStatus={threadsStatus}
-      loadMoreThreads={loadMore}
-      onNewThread={handleNewThread}
-      onSelectThread={handleSelectThread}
-    >
+    <div className="relative h-full">
       <div className="h-full flex flex-col bg-background">
         <div className="flex-1 min-h-0 grid grid-cols-[220px_minmax(0,1fr)] bg-background">
           <ControlPanelSidebar
@@ -406,7 +471,7 @@ function ControlPanelContent() {
 
       {taskId && !selectedTask && (
         <div role="status" className="absolute bottom-6 right-6 z-50 max-w-sm rounded-xl border border-border bg-card p-4 text-sm shadow-lg">
-          <p>{linkedTaskClients === undefined ? "Cargando tarea…" : "Esta tarea no está disponible o no tenés permiso para verla."}</p>
+          <p>{isLoadingSelectedTask ? "Cargando tarea…" : "Esta tarea no está disponible o no tenés permiso para verla."}</p>
           <button type="button" onClick={closeTask} className="mt-2 text-primary hover:underline">Volver al panel</button>
         </div>
       )}
@@ -422,6 +487,6 @@ function ControlPanelContent() {
       {toast && (
         <ControlPanelToast toast={toast} onClose={() => setToast(null)} />
       )}
-    </WorkspaceLayout>
+    </div>
   );
 }

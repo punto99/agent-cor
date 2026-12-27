@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "convex/react";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/convex/_generated/api";
+import { useWorkspaceTabState } from "@/app/contexts/WorkspaceContext";
 import {
   analyticsDay,
   analyticsFirstDay,
@@ -13,13 +14,52 @@ import {
   type AnalyticsPeriodType,
 } from "@/convex/analytics/calendar";
 
+export const analyticsTabs = ["operacion", "gasto"] as const;
+export type AnalyticsTab = (typeof analyticsTabs)[number];
+
 export function useAnalyticsDashboard() {
   const searchParams = useSearchParams();
+  const [savedState, setSavedState] = useWorkspaceTabState("analytics");
+  const didSyncInitialUrlRef = useRef(false);
+
+  const urlTab = analyticsTabs.find((value) => value === searchParams.get("tab"));
+  const urlPeriodType = analyticsPeriodTypes.find(
+    (type) => type === searchParams.get("period"),
+  );
+  const urlDate = searchParams.get("date");
+
+  const hasExplicitUrlParams = Boolean(urlTab || urlPeriodType || urlDate);
+  const tab: AnalyticsTab = urlTab ?? (hasExplicitUrlParams ? "operacion" : savedState.tab);
   const [today, setToday] = useState(() => analyticsDay(Date.now()));
-  const periodType =
-    analyticsPeriodTypes.find((type) => type === searchParams.get("period")) ??
-    "all";
-  const date = searchParams.get("date");
+  const periodType: AnalyticsPeriodType =
+    urlPeriodType ?? (hasExplicitUrlParams ? "all" : savedState.periodType);
+  const date = urlDate ?? (hasExplicitUrlParams ? null : savedState.date);
+
+  // Sync restored tab state to the URL on initial mount when entering /workspace/analytics
+  // without explicit query params, or persist explicit query params into tab state.
+  useEffect(() => {
+    if (didSyncInitialUrlRef.current) return;
+    didSyncInitialUrlRef.current = true;
+
+    if (hasExplicitUrlParams) {
+      setSavedState({ tab, periodType, date });
+      return;
+    }
+
+    if (
+      savedState.tab !== "operacion" ||
+      savedState.periodType !== "all" ||
+      savedState.date
+    ) {
+      const url = new URL(window.location.href);
+      if (savedState.tab !== "operacion") url.searchParams.set("tab", savedState.tab);
+      if (savedState.periodType !== "all") {
+        url.searchParams.set("period", savedState.periodType);
+        if (savedState.date) url.searchParams.set("date", savedState.date);
+      }
+      window.history.replaceState(null, "", url);
+    }
+  }, [hasExplicitUrlParams, tab, periodType, date, savedState, setSavedState]);
   const selectedDay =
     date && isAnalyticsDay(date) && date <= today ? date : today;
   const anchor =
@@ -31,7 +71,7 @@ export function useAnalyticsDashboard() {
     : undefined;
   const periodAnalytics = useQuery(
     api.data.analytics.getPeriodDashboard,
-    analyticsAccess?.canAccess ? { ...period, today } : "skip",
+    analyticsAccess?.canAccess && tab === "operacion" ? { ...period, today } : "skip",
   );
   const loadingBackfill =
     periodAnalytics?.canAccess === true && !periodAnalytics.ready;
@@ -74,8 +114,17 @@ export function useAnalyticsDashboard() {
     };
   }, []);
 
+  function selectTab(next: AnalyticsTab) {
+    setSavedState({ tab: next });
+    const url = new URL(window.location.href);
+    if (next === "operacion") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", next);
+    window.history.replaceState(null, "", url);
+  }
+
   function selectPeriod(type: AnalyticsPeriodType, day: string) {
     if (!isAnalyticsDay(day) || day < analyticsFirstDay || day > today) return;
+    setSavedState({ periodType: type, date: type === "all" ? null : day });
     const url = new URL(window.location.href);
     if (type === "all") {
       url.searchParams.delete("period");
@@ -89,6 +138,8 @@ export function useAnalyticsDashboard() {
 
   return {
     analyticsAccess,
+    tab,
+    selectTab,
     analytics,
     displayedPeriodType,
     loadingBackfill,

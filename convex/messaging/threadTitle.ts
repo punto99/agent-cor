@@ -10,6 +10,8 @@ import {
   openaiConfig,
   withLLMFallback,
 } from "../lib/llmFallback";
+import { llmUsageAgentNames } from "../llmUsage/labels";
+import { recordLlmUsage } from "../llmUsage/track";
 
 const MAX_THREAD_TITLE_LENGTH = 45;
 const TITLE_AGENT_NAME = "threadTitleGenerator";
@@ -194,6 +196,12 @@ export const generateAndApplyThreadTitle = internalAction({
           "No se pudo generar el titulo del thread con proveedores LLM.",
       });
 
+      await recordLlmUsage(ctx, {
+        model: provider === "openai" ? openaiConfig.model : geminiConfig.model,
+        agentName: llmUsageAgentNames.threadTitle,
+        threadId: args.threadId,
+        result,
+      });
       const generated = sanitizeGeneratedTitle(result.text);
       if (generated) {
         title = generated;

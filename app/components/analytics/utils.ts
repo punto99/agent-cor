@@ -72,3 +72,37 @@ export function formatWeekRange(startDay: string, long = false) {
   const end = formatter.format(new Date(`${endDay}T00:00:00Z`));
   return long ? `Semana del ${start} al ${end}` : `${start} – ${end}`;
 }
+
+const usdFormatter = new Intl.NumberFormat("es-EC", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const preciseUsdFormatter = new Intl.NumberFormat("es-EC", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
+
+/** Dólares con 2 decimales; montos menores a un centavo muestran hasta 4. */
+export function formatUsd(value: number, precise = false) {
+  if (value > 0 && value < 0.0001) return "< $0,0001";
+  return (precise || (value > 0 && value < 0.01) ? preciseUsdFormatter : usdFormatter)
+    .format(value)
+    .replace(/\s/g, "");
+}
+
+const compactFormatter = new Intl.NumberFormat("es", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+export function formatCompact(value: number) {
+  return compactFormatter.format(value);
+}
+
+export function formatPercent(value: number) {
+  return new Intl.NumberFormat("es", { style: "percent", maximumFractionDigits: 0 }).format(value);
+}

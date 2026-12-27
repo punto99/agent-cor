@@ -3,44 +3,40 @@
 import type { ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { LoadingScreen } from "@/app/components/LoadingScreen";
-import { QaWorkspace } from "@/app/components/qa-visual/QaWorkspace";
+import { WorkspaceContentLoader } from "@/app/components/LoadingScreen";
 
 /**
- * Client portal frame: reuses the exact same WorkspaceLayout (sidebar + top header +
- * TopNavigation tabs) as the rest of external users.
+ * Client portal frame: renders inside the shared WorkspaceLayout shell.
  */
 export function ClientShell({ children }: { children: ReactNode }) {
   const access = useQuery(api.qaVisual.clientPortal.campaigns);
-  if (access === undefined) return <LoadingScreen />;
+  if (access === undefined) return <WorkspaceContentLoader />;
 
   return (
-    <QaWorkspace>
-      <div className="qa-visual h-full overflow-y-auto">
-        <div className="workspace qa-portal min-h-full">
-          {access.mode === "preview" && (
-            <div className="flex items-center justify-end border-b border-border bg-card px-5 py-2">
-              <span
-                className="qa-chip tone-progress"
-                title="Ves lo mismo que el cliente, sin poder comentar ni decidir"
-              >
-                Vista previa interna
-              </span>
-            </div>
-          )}
-          {access.mode === null ? (
-            <div className="qa-portal-empty">
-              <b>No tenés revisiones disponibles</b>
-              <p>
-                Si esperabas ver piezas, pedile a la agencia que te dé acceso a
-                la revisión de piezas.
-              </p>
-            </div>
-          ) : (
-            children
-          )}
-        </div>
+    <div className="qa-visual h-full overflow-y-auto">
+      <div className="workspace qa-portal min-h-full">
+        {access.mode === "preview" && (
+          <div className="flex items-center justify-end border-b border-border bg-card px-5 py-2">
+            <span
+              className="qa-chip tone-progress"
+              title="Ves lo mismo que el cliente, sin poder comentar ni decidir"
+            >
+              Vista previa interna
+            </span>
+          </div>
+        )}
+        {access.mode === null ? (
+          <div className="qa-portal-empty">
+            <b>No tenés revisiones disponibles</b>
+            <p>
+              Si esperabas ver piezas, pedile a la agencia que te dé acceso a
+              la revisión de piezas.
+            </p>
+          </div>
+        ) : (
+          children
+        )}
       </div>
-    </QaWorkspace>
+    </div>
   );
 }
