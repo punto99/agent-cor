@@ -7,7 +7,7 @@ import type { LLMConfig, LLMProvider } from "../lib/llmFallback";
  * convex/lib/llmFallback.ts; changing these values never affects it. Both IDs can be adjusted
  * per environment once the quotas of the chosen models are confirmed.
  */
-const geminiModelId = process.env.QA_VISUAL_GEMINI_MODEL?.trim() || "gemini-3.7-flash";
+const geminiModelId = process.env.QA_VISUAL_GEMINI_MODEL?.trim() || "gemini-3.8-flash";
 const openaiModelId = process.env.QA_VISUAL_OPENAI_MODEL?.trim() || "gpt-6-luna";
 const google = createGoogleGenerativeAI();
 
